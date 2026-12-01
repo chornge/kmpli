@@ -311,7 +311,13 @@ class KmpliTest {
     fun gitIsPassedThroughToTheInstall() {
         run("--name=Bar", "--pid=org.bar.app", "--git")
         assertTrue(io.installs.single().git)
-        assertTrue(io.printed.last().contains("git repository"), io.printed.toString())
+        assertTrue(io.printed.any { it.contains("git repository") }, io.printed.toString())
+    }
+
+    @Test
+    fun theFinalPathIsReportedLastWithGitToo() {
+        run("--name=Bar", "--pid=org.bar.app", "--output=projects", "--git")
+        assertEquals("Created /abs/projects/Bar", io.printed.last())
     }
 
     @Test

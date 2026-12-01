@@ -50,8 +50,14 @@ expect 2 "$bin" --name=Smoke --pid=single
 expect 2 "$bin" --name=Smoke --pid=org.class.app
 [ "$(ls -A | grep -cvE '^std(out|err)\.txt$')" = 0 ] || fail "a usage error created files: $(ls -A)"
 
-"$bin" --name="Smoke Test" --pid=org.smoke.test_app --template=library --output=out --git
+expect 0 "$bin" --name="Smoke Test" --pid=org.smoke.test_app --template=library --output=out --git
 "$scripts/check-generated.sh" "out/Smoke Test"
+# Scripts take the project's absolute path from the last line, so --git must not print after it.
+last=$(tail -n 1 stdout.txt | tr -d '\r')
+case "$last" in
+  "Created /"*"/out/Smoke Test" | "Created "[A-Za-z]":\\"*"\\out\\Smoke Test") ;;
+  *) fail "the last line is not the project's absolute path: $last" ;;
+esac
 [ "$(git -C "out/Smoke Test" rev-list --count HEAD)" = 1 ] || fail "--git did not make exactly one commit"
 [ -z "$(git -C "out/Smoke Test" status --porcelain)" ] || fail "--git left files uncommitted"
 

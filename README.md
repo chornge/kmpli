@@ -426,8 +426,10 @@ it instead, deleting the old directory once the new project is ready, but only i
 directory or a project, meaning one with a `settings.gradle.kts`, `settings.gradle` or (for the
 Kotlin Toolchain) `project.yaml` at its root. Anything else, including a file, is refused with exit
 code 2 and left untouched, so `--force` cannot delete a directory that only shares the project's
-name. A symbolic link is replaced as a link, and what it points to is never touched. The final
-line of output is the absolute path of the new project.
+name. A symbolic link is replaced as a link, and what it points to is never touched.
+
+The final line of output is always `Created ` followed by the absolute path of the new project,
+with or without `--git`, so a script can read the path from it.
 
 ### What kmpli changes in a template
 

@@ -70,8 +70,9 @@ class Kmpli(
         }
         val plan = InstallPlan(request.outputDir, request.name, request.force, rewrite, request.git)
         val path = io.install(archive, plan)
-        io.printLine("Created $path")
         if (request.git) io.printLine("Initialized a git repository with the generated files as its first commit")
+        // Scripts read the project's path from the last line.
+        io.printLine("Created $path")
     }
 
     private suspend fun downloadTemplate(request: ProjectRequest, template: Template): Pair<ByteArray, Rewrite> {
