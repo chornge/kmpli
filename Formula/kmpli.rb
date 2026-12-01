@@ -1,26 +1,26 @@
 class Kmpli < Formula
   desc "Create Kotlin Multiplatform projects from the terminal, no IDE or JVM"
   homepage "https://github.com/chornge/kmpli"
-  version "1.7.4"
+  version "1.8.0"
   license "Apache-2.0"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/chornge/kmpli/releases/download/v1.7.4/kmpli-macos-arm64"
-      sha256 "5206f435f1b810108eb2689a3eea9a0da962d39e1588e0f3b829bdf6f73d5eda"
+      url "https://github.com/chornge/kmpli/releases/download/v1.8.0/kmpli-macos-arm64"
+      sha256 "a729bf2e0c98c4a9b3e7be39821156c50f2aef471a40871265122065d4684b06"
     else
-      url "https://github.com/chornge/kmpli/releases/download/v1.7.4/kmpli-macos-x64"
-      sha256 "04999d035f483ef886282b696df882a995025441cc8007cbd28da170d746f2fe"
+      url "https://github.com/chornge/kmpli/releases/download/v1.8.0/kmpli-macos-x64"
+      sha256 "8321bd4ffc8a6058c16275b52c916905dc767951b56e6c6db6360d80813413ec"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/chornge/kmpli/releases/download/v1.7.4/kmpli-linux-arm64"
-      sha256 "ed74dfd848ece6d7457e8e1d405391a98bf623955b1e57875b48adeff4e017e8"
+      url "https://github.com/chornge/kmpli/releases/download/v1.8.0/kmpli-linux-arm64"
+      sha256 "c31b6463db430e2e98b6bd6dd6706d1000348a07d1ff218ec7c8e0bfac39e347"
     else
-      url "https://github.com/chornge/kmpli/releases/download/v1.7.4/kmpli-linux-x64"
-      sha256 "472f13931098724b074e9050acccef820d76545136d24b82208c0bd608a86ff1"
+      url "https://github.com/chornge/kmpli/releases/download/v1.8.0/kmpli-linux-x64"
+      sha256 "a02edf4fb4eb46a6d30b2c63c7dda71c8be2296a72f5e312bf7711df8189dd80"
     end
   end
 
