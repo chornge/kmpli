@@ -168,6 +168,10 @@ kotlin {
         else -> throw GradleException("Unsupported host: $host")
     }
 
+    targets.withType<org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget>().configureEach {
+        compilations.getByName("main").cinterops.create("interrupts")
+    }
+
     sourceSets {
         val commonMain by getting {
             kotlin.srcDir(generateVersionFile)

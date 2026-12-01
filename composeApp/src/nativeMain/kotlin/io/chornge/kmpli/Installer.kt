@@ -15,7 +15,8 @@ private const val READ_WRITE = 0b110_110_110
 
 internal class Installer(
     private val fileSystem: FileSystem = FileSystem.SYSTEM,
-    private val git: Git = Git()
+    private val git: Git = Git(),
+    private val interrupts: Interrupts = NativeInterrupts()
 ) {
 
     fun existingTarget(outputDir: String, directoryName: String): Path? {
@@ -35,17 +36,22 @@ internal class Installer(
         ensureAvailable(target, plan.force)
 
         val staging = outputDir / ".kmpli-${getpid()}-${Random.nextInt(0, Int.MAX_VALUE)}"
-        fileSystem.createDirectory(staging, mustCreate = true)
-        try {
-            val unpacked = staging / "unpacked"
-            Zip.extract(archive, unpacked, fileSystem)
-            val project = singleTopLevelDirectory(unpacked)
-            applyRewrite(project, plan.rewrite)
-            if (plan.git) git.commitEverything(fileSystem.canonicalize(project))
-            ensureAvailable(target, plan.force)
-            moveIntoPlace(project, target, staging / "replaced")
-        } finally {
-            runCatching { deleteTree(staging) }
+        interrupts.staging {
+            fileSystem.createDirectory(staging, mustCreate = true)
+            try {
+                val unpacked = staging / "unpacked"
+                Zip.extract(archive, unpacked, fileSystem)
+                interrupts.stopIfInterrupted()
+                val project = singleTopLevelDirectory(unpacked)
+                applyRewrite(project, plan.rewrite)
+                interrupts.stopIfInterrupted()
+                if (plan.git) git.commitEverything(fileSystem.canonicalize(project))
+                interrupts.stopIfInterrupted()
+                ensureAvailable(target, plan.force)
+                moveIntoPlace(project, target, staging / "replaced")
+            } finally {
+                runCatching { deleteTree(staging) }
+            }
         }
         return fileSystem.canonicalize(target)
     }

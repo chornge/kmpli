@@ -66,6 +66,46 @@ grep -q "already exists" stderr.txt || fail "an existing project was not refused
 expect 1 "$bin" --name=Offline --pid=org.smoke.offline --template=shared-ui --offline
 grep -q "kmpli --prefetch" stderr.txt || fail "an offline cache miss did not point at --prefetch"
 
+# An interrupt while a project is staged must remove the staging directory, then end the run as
+# the signal would have. A git that sleeps through `init` holds kmpli in staging long enough to
+# signal it there. Git Bash cannot send a Windows console event, so Windows is left to unit tests.
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) ;;
+  *)
+    mkdir slow-git
+    printf '#!/bin/sh\nif [ "$1" = init ]; then : >"$GIT_STARTED"; sleep 3; fi\n' >slow-git/git
+    chmod +x slow-git/git
+
+    # interrupt SIGNAL STATUS [group]: group signals the whole job, as Ctrl-C in a terminal does.
+    interrupt() {
+      local out="interrupted-$1" pid status
+      rm -f git-started
+      # Job control gives the run its own process group, and leaves SIGINT as a terminal would.
+      set -m
+      GIT_STARTED="$work/git-started" PATH="$work/slow-git:$PATH" "$bin" --name=Interrupted \
+        --pid=org.smoke.interrupted --template=library --offline --git --output="$out" >/dev/null 2>&1 &
+      pid=$!
+      set +m
+      until [ -e git-started ]; do
+        kill -0 "$pid" 2>/dev/null || fail "kmpli ended before it ran git"
+        sleep 0.1
+      done
+      compgen -G "$out/.kmpli-*" >/dev/null || fail "git ran outside staging"
+      if [ "${3:-}" = group ]; then kill -s "$1" -- "-$pid"; else kill -s "$1" "$pid"; fi
+      set +e
+      wait "$pid"
+      status=$?
+      set -e
+      [ "$status" = "$2" ] || fail "kmpli exited with $status after SIG$1, expected $2"
+      [ -z "$(ls -A "$out")" ] || fail "SIG$1 left $(ls -A "$out") behind"
+    }
+
+    interrupt INT 130 group
+    interrupt TERM 143
+    interrupt HUP 129
+    ;;
+esac
+
 if [ "$platforms" = "--platforms" ]; then
   # ios(swiftui) and server take different paths through the generator spec.
   "$bin" --name="Smoke Platforms" --pid=org.smoke.platforms --platforms="android,ios(swiftui),server" --include-tests
