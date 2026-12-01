@@ -62,6 +62,19 @@ class TuiWizardFlowTest {
     }
 
     @Test
+    fun anAcceptedDefaultPackageIdFollowsARenameFromTheSummary() {
+        // Accept the suggested ID, then go back from the summary to the name and change it.
+        val result = run("1", "3", "First", "", "2", "back", "Second", "", "1").result
+        assertEquals("org.cmp.second", result?.packageId)
+    }
+
+    @Test
+    fun aTypedPackageIdSurvivesARename() {
+        val result = run("1", "3", "First", "com.acme.mine", "2", "back", "Second", "", "1").result
+        assertEquals("com.acme.mine", result?.packageId)
+    }
+
+    @Test
     fun typingBackReturnsToTheTemplateChoice() {
         val run = run("1", "3", "back", "1", "MyApp", "com.acme.app", "1")
         assertEquals(Template.SharedUi, run.result.template)

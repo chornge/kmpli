@@ -93,7 +93,8 @@ class TuiWizard(
                 Step.PACKAGE
             }
             Step.PACKAGE -> promptPackageId().then(Step.NAME) {
-                packageId = it
+                // Accepting the suggestion keeps it derived, so renaming the project later updates it.
+                packageId = it.takeUnless { id -> id == ProjectRules.defaultPackageId(resolvedName) }.orEmpty()
                 if (usingTemplate) Step.CONFIRM else Step.TESTS
             }
             Step.TESTS -> promptIncludeTests().then(Step.PACKAGE) { includeTests = it; Step.BUILD }
