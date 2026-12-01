@@ -66,8 +66,8 @@ class TuiWizardFlowTest {
     @Test
     fun emptyAnswers_fallBackToTheDefaults() {
         val (result, _) = run("1", "3", "", "", "1", "1")
-        assertEquals("CMPProject", result?.projectName)
-        assertEquals("org.example.cmpproject", result?.packageId)
+        assertEquals(ProjectRules.DEFAULT_NAME, result?.projectName)
+        assertEquals(ProjectRules.defaultPackageId(ProjectRules.DEFAULT_NAME), result?.packageId)
     }
 
     @Test

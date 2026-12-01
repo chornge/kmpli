@@ -97,100 +97,23 @@ class TuiWizardTest {
         assertEquals("compose", TuiWizard.resolveUiFramework("Vue - not offered"))
     }
 
-    // --- wizard to CLI contract -------------------------------------------------------
-    // The wizard hands its result to Kmpli.parse as an argument array, so the platform
-    // string it writes must be one parsePlatforms can read back. Nothing else pins this
-    // format, and either side could change it without the other noticing.
-
-    private fun wizardResult(
-        platforms: List<TuiWizard.PlatformConfig>? = null,
-        templateId: String? = null
-    ) = TuiWizard.WizardResult(
-        projectName = "My Project",
-        packageId = "org.example.app",
-        templateId = templateId,
-        platforms = platforms,
-        includeTests = true
-    )
+    // --- wizard to generator handoff --------------------------------------------------
 
     @Test
-    fun wizardPlatforms_roundTripThroughParsePlatforms() {
-        val args = buildArgsFromWizardResult(
-            wizardResult(
-                platforms = listOf(
-                    TuiWizard.PlatformConfig("android", "compose"),
-                    TuiWizard.PlatformConfig("ios", "swiftui"),
-                    TuiWizard.PlatformConfig("web", "react")
-                )
-            )
-        )
-
-        val platformsArg = args.single { it.startsWith("--platforms=") }.substringAfter("=")
-        val parsed = Kmpli(NoopPlatform()).parsePlatforms(platformsArg)
-
-        assertEquals(listOf("android", "ios", "web"), parsed.map { it.name })
-        assertEquals(listOf("compose", "swiftui", "react"), parsed.map { it.ui })
+    fun aTemplateResultBecomesATemplateRequest() {
+        val request = TuiWizard.WizardResult("My Project", "org.example.app", templateId = "library", includeTests = false)
+            .toRequest()
+        assertEquals(ProjectSource.FromTemplate(Template.Library), request.source)
+        assertEquals("My Project", request.name)
+        assertEquals("org.example.app", request.packageId)
     }
 
     @Test
-    fun wizardPlatforms_parseArgsReadsBackEveryField() {
-        val args = buildArgsFromWizardResult(
-            wizardResult(platforms = listOf(TuiWizard.PlatformConfig("desktop", "compose")))
-        )
-
-        val options = Kmpli(NoopPlatform()).parseArgs(args)
-        assertEquals("My Project", options.name)
-        assertEquals("org.example.app", options.pid)
-        assertEquals("desktop(compose)", options.platforms)
-        assertTrue(options.includeTests)
-        assertNull(options.template)
+    fun aPlatformResultKeepsEveryChoice() {
+        val platforms = listOf(PlatformConfig("ios", "swiftui"), PlatformConfig("server", null))
+        val request = TuiWizard.WizardResult(
+            "P", "org.p.app", platforms = platforms, includeTests = true, buildSystem = BuildSystem.KOTLIN
+        ).toRequest()
+        assertEquals(ProjectSource.FromPlatforms(platforms, includeTests = true, BuildSystem.KOTLIN), request.source)
     }
-
-    @Test
-    fun wizardTemplate_emitsTemplateAndNoPlatforms() {
-        val args = buildArgsFromWizardResult(wizardResult(templateId = "library"))
-
-        val options = Kmpli(NoopPlatform()).parseArgs(args)
-        assertEquals("library", options.template)
-        assertNull(options.platforms)
-        assertNotNull(Template.fromId(options.template!!))
-    }
-
-    @Test
-    fun wizardBuildSystem_isOmittedAtTheDefaultAndEmittedOtherwise() {
-        val platforms = listOf(TuiWizard.PlatformConfig("android", "compose"))
-
-        val gradle = buildArgsFromWizardResult(
-            TuiWizard.WizardResult("P", "org.p.app", null, platforms, true, "gradle")
-        )
-        assertTrue(gradle.none { it.startsWith("--build-system") }, gradle.joinToString(" "))
-
-        val kotlin = buildArgsFromWizardResult(
-            TuiWizard.WizardResult("P", "org.p.app", null, platforms, true, "kotlin")
-        )
-        assertTrue(kotlin.any { it == "--build-system=kotlin" }, kotlin.joinToString(" "))
-
-        // and the CLI must read back what the wizard wrote
-        assertEquals("kotlin", Kmpli(NoopPlatform()).parseArgs(kotlin).buildSystem)
-    }
-
-    @Test
-    fun wizardPlatforms_omittedUiRoundTripsAsCompose() {
-        val args = buildArgsFromWizardResult(
-            wizardResult(platforms = listOf(TuiWizard.PlatformConfig("server", null)))
-        )
-
-        val platformsArg = args.single { it.startsWith("--platforms=") }.substringAfter("=")
-        assertEquals("server", platformsArg)
-        assertEquals("compose", Kmpli(NoopPlatform()).parsePlatforms(platformsArg).single().ui)
-    }
-}
-
-/** Stands in for the real Platform: these tests never perform IO. */
-private class NoopPlatform : Platform {
-    override suspend fun httpGetBytes(url: String): ByteArray = ByteArray(0)
-    override fun extractZip(zipBytes: ByteArray, projectName: String): String = ""
-    override fun replacePlaceholders(dirPath: String, name: String, pid: String, oldPid: String) {}
-    override fun printLine(message: String) {}
-    override fun urlEncode(value: String): String = value
 }

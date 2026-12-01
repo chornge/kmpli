@@ -123,7 +123,6 @@ class TuiWizard(
 
     data class TemplateOption(val id: String, val description: String)
     data class PlatformOption(val id: String, val displayName: String, val defaultUi: String?)
-    data class PlatformConfig(val name: String, val ui: String?)
 
     data class WizardResult(
         val projectName: String,
@@ -131,9 +130,16 @@ class TuiWizard(
         val templateId: String? = null,
         val platforms: List<PlatformConfig>? = null,
         val includeTests: Boolean,
-        /** Only meaningful for platform generation; templates already name their build system. */
-        val buildSystem: String = "gradle"
-    )
+        val buildSystem: BuildSystem = BuildSystem.GRADLE
+    ) {
+        fun toRequest(): ProjectRequest = ProjectRequest(
+            name = projectName,
+            packageId = packageId,
+            source = templateId?.let { id ->
+                ProjectSource.FromTemplate(checkNotNull(Template.fromId(id)) { "wizard offered unknown template $id" })
+            } ?: ProjectSource.FromPlatforms(platforms.orEmpty(), includeTests, buildSystem)
+        )
+    }
 
     // Wizard state (persists across back navigation)
     private var useTemplate: Boolean = true
@@ -142,7 +148,7 @@ class TuiWizard(
     private var projectName: String = ""  // Empty means use default hint
     private var packageId: String = ""    // Empty means use default hint
     private var includeTests: Boolean = true
-    private var buildSystem: String = "gradle"
+    private var buildSystem: BuildSystem = BuildSystem.GRADLE
 
     /**
      * Run the interactive wizard and return configuration result.
@@ -378,7 +384,7 @@ class TuiWizard(
         terminal.println()
 
         // Show current value or default hint
-        val hint = projectName.ifEmpty { "CMPProject" }
+        val hint = projectName.ifEmpty { ProjectRules.DEFAULT_NAME }
         terminal.println(muted("  default: $hint"))
         terminal.println()
 
@@ -397,13 +403,7 @@ class TuiWizard(
 
     private fun promptPackageId(): NavResult<String> {
         // Use previously entered package ID, or derive from project name, or use default
-        val hint = if (packageId.isNotEmpty()) {
-            packageId
-        } else {
-            val safeName = projectName.lowercase().replace(Regex("[^a-z0-9]+"), "")
-            val validSegment = if (safeName.isEmpty() || safeName[0].isDigit()) "app" else safeName
-            "org.example.$validSegment"
-        }
+        val hint = packageId.ifEmpty { ProjectRules.defaultPackageId(projectName) }
 
         // Show hint
         terminal.println(muted("  default: $hint"))
@@ -443,7 +443,7 @@ class TuiWizard(
         }
     }
 
-    private fun promptBuildSystem(): NavResult<String> {
+    private fun promptBuildSystem(): NavResult<BuildSystem> {
         terminal.println()
         terminal.println(bold("  Build system"))
         terminal.println()
@@ -454,8 +454,8 @@ class TuiWizard(
         )
 
         return when (selectOne(options)) {
-            options[0] -> NavResult.Next("gradle")
-            options[1] -> NavResult.Next("kotlin")
+            options[0] -> NavResult.Next(BuildSystem.GRADLE)
+            options[1] -> NavResult.Next(BuildSystem.KOTLIN)
             else -> NavResult.Cancel
         }
     }
@@ -483,7 +483,7 @@ class TuiWizard(
                 }
                 ?: "none"
             terminal.println("  ${muted("Platforms")}   $platformsStr")
-            terminal.println("  ${muted("Build")}       ${highlight(result.buildSystem)}")
+            terminal.println("  ${muted("Build")}       ${highlight(result.buildSystem.id)}")
         }
 
         val testsStr = if (result.includeTests) success("yes") else warning("no")

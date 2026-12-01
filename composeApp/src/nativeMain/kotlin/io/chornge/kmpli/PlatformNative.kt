@@ -5,6 +5,7 @@ import io.ktor.client.engine.curl.Curl
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.encodeURLPath
 import io.ktor.utils.io.toByteArray
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -24,57 +25,14 @@ actual fun Platform(): Platform = object : Platform {
     private val client = NetClient()
 
     override suspend fun httpGetBytes(url: String): ByteArray {
-        printLine("Downloading from: $url")
-        try {
-            val response = client.get(url)
-
-            // Validate HTTP status code
-            val statusCode = response.status.value
-            if (statusCode !in 200..299) {
-                throw IllegalStateException("HTTP $statusCode: ${response.status.description}")
-            }
-
-            val contentType = response.headers["Content-Type"]
-            printLine("Content-Type: $contentType")
-
-            // Warn if we got HTML instead of a ZIP (likely TLS/redirect issue)
-            if (contentType?.contains("html", ignoreCase = true) == true) {
-                printLine("⚠ Warning: received HTML instead of ZIP (likely a TLS or redirect issue).")
-            }
-
-            val bytes = response.bodyAsChannel().toByteArray()
-            printLine("Downloaded ${bytes.size} bytes")
-
-            return bytes
-        } catch (e: Exception) {
-            val errorMsg = e.message ?: "Unknown error"
-            printLine("❌ HTTP request failed: $errorMsg")
-
-            // Provide helpful troubleshooting for SSL/TLS errors
-            if (errorMsg.contains("TLS", ignoreCase = true) ||
-                errorMsg.contains("SSL", ignoreCase = true) ||
-                errorMsg.contains("certificate", ignoreCase = true)
-            ) {
-
-                printLine("")
-                printLine("🔧 SSL/TLS Certificate Error Detected!")
-                printLine("")
-                printLine("The server's certificate could not be verified.")
-                printLine("")
-                printLine("On Linux this usually means the system trust store is missing:")
-                printLine("  sudo apt-get install -y ca-certificates   # Debian, Ubuntu")
-                printLine("  sudo dnf install -y ca-certificates       # Fedora, RHEL")
-                printLine("")
-                printLine("macOS and Windows read the system trust store directly, so a failure")
-                printLine("there is more likely a proxy or antivirus intercepting TLS.")
-                printLine("")
-                printLine("To point kmpli at a specific CA bundle instead:")
-                printLine("  export CURL_CA_BUNDLE=/path/to/cert.pem")
-                printLine("")
-            }
-
-            throw e
+        printLine("Downloading $url")
+        val response = client.get(url)
+        val status = response.status.value
+        if (status !in 200..299) {
+            val body = runCatching { response.bodyAsText() }.getOrNull()
+            throw HttpStatusException(describeHttpFailure(url, status, body))
         }
+        return response.bodyAsChannel().toByteArray()
     }
 
     override fun extractZip(zipBytes: ByteArray, projectName: String): String {
@@ -151,6 +109,8 @@ actual fun Platform(): Platform = object : Platform {
     override fun printLine(message: String) {
         println(message)
     }
+
+    override fun printError(message: String) = writeStderr(message)
 
     override fun urlEncode(value: String): String {
         return value.encodeURLPath()
@@ -413,6 +373,12 @@ internal fun linuxCaFile(
 
 private fun linuxCaDir(): String? =
     if (isLinux() && FileSystem.SYSTEM.exists(LINUX_CA_DIR.toPath())) LINUX_CA_DIR else null
+
+@OptIn(ExperimentalForeignApi::class)
+internal fun writeStderr(message: String) {
+    fflush(stdout)
+    fputs("$message\n", stderr)
+}
 
 actual fun NetClient(): HttpClient {
     val caFile = linuxCaFile()

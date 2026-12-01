@@ -1,3 +1,5 @@
+package io.chornge.kmpli
+
 // Template archives are fetched from codeload.github.com rather than the more familiar
 // github.com/<owner>/<repo>/archive/refs/heads/<branch>.zip form. The github.com URL answers
 // with a redirect carrying a content-security-policy header around 9 KB, which is larger than
@@ -47,14 +49,10 @@ sealed class Template(
     )
 
     companion object Companion {
-        fun fromId(id: String) = listOf(SharedUi, NativeUi, Library, SharedUiToolchain, NativeUiToolchain).find {
-            it.id.equals(
-                id,
-                ignoreCase = true
-            )
-        }
+        val all: List<Template> get() = listOf(SharedUi, NativeUi, Library, SharedUiToolchain, NativeUiToolchain)
 
-        fun availableTemplates() =
-            listOf(SharedUi, NativeUi, Library, SharedUiToolchain, NativeUiToolchain).joinToString(", ") { it.id }
+        fun fromId(id: String): Template? = all.find { it.id.equals(id, ignoreCase = true) }
+
+        fun availableTemplates(): String = all.joinToString(", ") { it.id }
     }
 }

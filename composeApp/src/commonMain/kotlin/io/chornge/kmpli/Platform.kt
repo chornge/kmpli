@@ -10,6 +10,7 @@ interface Platform {
     fun extractZip(zipBytes: ByteArray, projectName: String): String
     fun replacePlaceholders(dirPath: String, name: String, pid: String, oldPid: String)
     fun printLine(message: String)
+    fun printError(message: String)
     fun urlEncode(value: String): String
 }
 
@@ -19,3 +20,35 @@ expect fun NetClient(): HttpClient
 
 @OptIn(ExperimentalForeignApi::class)
 fun osName(): String = getenv("OSTYPE")?.toKString() ?: "unknown"
+
+class HttpStatusException(message: String) : GenerationException(message)
+
+internal fun describeHttpFailure(url: String, status: Int, body: String?): String {
+    val host = url.substringAfter("://").substringBefore('/')
+    val detail = body?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
+        ?.takeUnless { it.startsWith("<") }
+        ?.replace(Regex("""^\d{3}[^:]*:\s*"""), "")
+        ?.replace(Regex("""^(?:[A-Za-z_][\w$]*\.)+[A-Z][\w$]*(?:Exception|Error):\s*"""), "")
+        ?.take(MAX_ERROR_DETAIL)
+        ?.takeIf { it.isNotEmpty() }
+    return "$host returned HTTP $status" + (detail?.let { ": $it" } ?: "")
+}
+
+private const val MAX_ERROR_DETAIL = 400
+
+internal fun tlsHint(message: String?): List<String> {
+    val text = message.orEmpty()
+    val isTls = listOf("TLS", "SSL", "certificate").any { text.contains(it, ignoreCase = true) }
+    if (!isTls) return emptyList()
+    return listOf(
+        "",
+        "The server's certificate could not be verified.",
+        "On Linux this usually means the system trust store is missing:",
+        "  sudo apt-get install -y ca-certificates   # Debian, Ubuntu",
+        "  sudo dnf install -y ca-certificates       # Fedora, RHEL",
+        "macOS and Windows read the system trust store directly, so a failure there is more",
+        "likely a proxy or antivirus intercepting TLS.",
+        "To point kmpli at a specific CA bundle instead:",
+        "  export CURL_CA_BUNDLE=/path/to/cert.pem"
+    )
+}
