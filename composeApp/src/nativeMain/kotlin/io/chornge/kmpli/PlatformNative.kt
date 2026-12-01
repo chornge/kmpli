@@ -384,6 +384,9 @@ private const val LINUX_CA_DIR = "/etc/ssl/certs"
 @OptIn(ExperimentalForeignApi::class, kotlin.experimental.ExperimentalNativeApi::class)
 internal fun isLinux() = kotlin.native.Platform.osFamily == kotlin.native.OsFamily.LINUX
 
+@OptIn(kotlin.experimental.ExperimentalNativeApi::class)
+internal fun isWindows() = kotlin.native.Platform.osFamily == kotlin.native.OsFamily.WINDOWS
+
 /**
  * Resolve the CA bundle to hand to curl.
  *
