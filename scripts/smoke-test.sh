@@ -63,6 +63,16 @@ grep -q "already exists" stderr.txt || fail "an existing project was not refused
 "$scripts/check-generated.sh" "out/Smoke Test"
 [ "$(ls -A out)" = "Smoke Test" ] || fail "something besides the project was left in out: $(ls -A out)"
 
+# --force replaces an empty directory or a project, never a directory that only shares its name.
+mkdir -p Precious/sub Empty
+echo notes >Precious/notes.txt
+echo data >Precious/sub/data.txt
+expect 2 "$bin" --name=Precious --pid=org.smoke.precious --template=library --force --offline
+grep "will not replace" stderr.txt | grep -q "Precious" || fail "refusing --force did not name the directory"
+[ "$(cat Precious/notes.txt Precious/sub/data.txt)" = "$(printf 'notes\ndata')" ] || fail "--force changed Precious"
+"$bin" --name=Empty --pid=org.smoke.empty --template=library --force --offline
+[ -f Empty/settings.gradle.kts ] || fail "--force did not replace an empty directory"
+
 expect 1 "$bin" --name=Offline --pid=org.smoke.offline --template=shared-ui --offline
 grep -q "kmpli --prefetch" stderr.txt || fail "an offline cache miss did not point at --prefetch"
 

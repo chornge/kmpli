@@ -8,8 +8,8 @@ interface Platform {
     /** Unpacks [archive] next to its destination, rewrites it, then moves it into place. Returns the final path. */
     fun install(archive: ByteArray, plan: InstallPlan): String
 
-    /** The path that already occupies the destination, or null when it is free. */
-    fun existingTarget(outputDir: String, directoryName: String): String?
+    /** What already occupies the destination, or null when it is free. */
+    fun existingTarget(outputDir: String, directoryName: String): ExistingTarget?
 
     fun gitAvailable(): Boolean
 
@@ -24,6 +24,9 @@ interface Platform {
     fun printError(message: String)
     fun urlEncode(value: String): String
 }
+
+/** [forceRefusal] says why `--force` must not replace [path], and is null when it may. */
+data class ExistingTarget(val path: String, val forceRefusal: String? = null)
 
 expect fun Platform(): Platform
 

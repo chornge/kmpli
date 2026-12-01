@@ -322,7 +322,8 @@ Options:
   --build-system ID    gradle (default) or kotlin, for --platforms only
   --include-tests      Include sample tests, for --platforms only
   --output DIR         Directory to create the project in. Default: the current directory
-  --force              Replace an existing project directory of the same name
+  --force              Replace an existing project directory of the same name: one that is
+                       empty or has settings.gradle.kts, settings.gradle or project.yaml
   --git                Initialize a git repository and commit the generated project
   --offline            Use only the template cache, never the network (--template only)
   --prefetch           Download every pinned template into the cache, then exit
@@ -362,7 +363,7 @@ worth relying on in a script or CI job:
 | --- | --- |
 | `0` | The project was created, or `--help`, `--version`, `--prefetch` or `--update` succeeded |
 | `1` | Generation failed: the target exists, a download or server error, a checksum mismatch, a template missing from the offline cache, or a failed `git` step. Nothing was created |
-| `2` | The command line was invalid. Nothing was downloaded or created |
+| `2` | The command line was invalid, or `--force` named something that is not a project directory. Nothing was downloaded or created |
 | `130` | Interrupted by Ctrl-C (`143` for SIGTERM, `129` for SIGHUP, `0xC000013A` on Windows). Any staging directory was removed first |
 
 When kmp.jetbrains.com rejects a request, its own explanation is shown rather than a bare HTTP
@@ -421,8 +422,12 @@ Nothing outside the staging directory is read or changed, and symbolic links are
 created.
 
 If `<output>/<name>` already exists, kmpli stops before downloading anything. `--force` replaces
-it instead, deleting the old directory once the new project is ready. The final line of output is
-the absolute path of the new project.
+it instead, deleting the old directory once the new project is ready, but only if it is an empty
+directory or a project, meaning one with a `settings.gradle.kts`, `settings.gradle` or (for the
+Kotlin Toolchain) `project.yaml` at its root. Anything else, including a file, is refused with exit
+code 2 and left untouched, so `--force` cannot delete a directory that only shares the project's
+name. A symbolic link is replaced as a link, and what it points to is never touched. The final
+line of output is the absolute path of the new project.
 
 ### What kmpli changes in a template
 

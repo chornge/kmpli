@@ -13,6 +13,7 @@ class KmpliTest {
         val httpCalls = mutableListOf<String>()
         val installs = mutableListOf<InstallPlan>()
         val existing = mutableSetOf<String>()
+        val forceRefusals = mutableMapOf<String, String>()
         val cache = mutableMapOf<String, ByteArray>()
         var cacheLocation: String? = "/home/me/.kmpli/cache"
         var hasGit = true
@@ -38,8 +39,8 @@ class KmpliTest {
             return "/abs/${plan.outputDir}/${plan.directoryName}"
         }
 
-        override fun existingTarget(outputDir: String, directoryName: String): String? =
-            "$outputDir/$directoryName".takeIf { it in existing }
+        override fun existingTarget(outputDir: String, directoryName: String): ExistingTarget? =
+            "$outputDir/$directoryName".takeIf { it in existing }?.let { ExistingTarget(it, forceRefusals[it]) }
 
         override fun gitAvailable(): Boolean = hasGit
 
@@ -413,6 +414,17 @@ class KmpliTest {
         io.existing += "./Foo"
         assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest(force = true)))
         assertTrue(io.installs.single().force)
+    }
+
+    @Test
+    fun forceRefusesATargetThatIsNotAProjectBeforeDownloading() {
+        io.existing += "./Foo"
+        io.forceRefusals["./Foo"] = "--force only replaces an empty directory or a project, so it will not replace ./Foo"
+        assertUsageError(
+            "--template=library", "--name=Foo", "--pid=org.foo.app", "--force",
+            expected = "it will not replace ./Foo"
+        )
+        assertTrue(io.installs.isEmpty())
     }
 
     @Test

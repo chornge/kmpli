@@ -41,8 +41,10 @@ internal class NativePlatform(
 
     override fun install(archive: ByteArray, plan: InstallPlan): String = installer.install(archive, plan).toString()
 
-    override fun existingTarget(outputDir: String, directoryName: String): String? =
-        installer.existingTarget(outputDir, directoryName)?.toString()
+    override fun existingTarget(outputDir: String, directoryName: String): ExistingTarget? =
+        installer.existingTarget(outputDir, directoryName)?.let {
+            ExistingTarget(it.toString(), installer.forceRefusal(it))
+        }
 
     override fun gitAvailable(): Boolean = Git().isAvailable()
 
