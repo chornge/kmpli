@@ -12,7 +12,7 @@ private fun runWizard(): Int {
     return when {
         result != null -> {
             wizard.printProgress("Starting project generation...")
-            Kmpli().create(result.toRequest())
+            Kmpli().create(result)
         }
         // Cancelling is a choice and exits 0. Running out of input means nobody could answer, as
         // with `docker run` without -it, so reporting success would hide that nothing was created.

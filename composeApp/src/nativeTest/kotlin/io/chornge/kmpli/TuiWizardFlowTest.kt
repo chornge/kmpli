@@ -4,112 +4,159 @@ import com.github.ajalt.mordant.terminal.Terminal
 import com.github.ajalt.mordant.terminal.TerminalRecorder
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Drives the wizard end to end over its numbered-prompt path, which is what users get on any
- * terminal without raw mode.
- *
- * The arrow-key path cannot be exercised here: a [TerminalRecorder] reports raw mode as
- * supported and then never emits a key event, so the wizard would block forever. Hence
- * `interactive = false`.
+ * Drives the wizard over its numbered-prompt path, which is what terminals without raw mode get.
+ * Platform choices are numbered android 1, ios 2, desktop 3, web 4, server 5, Done 6, Back 7.
  */
 class TuiWizardFlowTest {
 
-    private fun run(vararg input: String): Pair<TuiWizard.WizardResult?, String> {
-        val recorder = TerminalRecorder(width = 88, height = 30)
+    private class Run(val result: ProjectRequest?, val output: String, val exhausted: Boolean)
+
+    private fun run(vararg input: String, existing: Set<String> = emptySet()): Run {
+        val recorder = TerminalRecorder(width = 100, height = 40)
         recorder.inputLines += input.toList()
-        val wizard = TuiWizard(Terminal(terminalInterface = recorder), interactive = false)
-        return wizard.run() to recorder.output()
+        val wizard = TuiWizard(Terminal(terminalInterface = recorder), interactive = false, targetExists = { it in existing })
+        val result = wizard.run()
+        return Run(result, recorder.output(), wizard.wasInputExhausted)
     }
 
-    // Step order: template-or-custom, template, name, package id, tests, confirm.
-    private fun templateRun(
-        choice: String = "3",
-        name: String = "MyApp",
-        pid: String = "com.acme.app",
-        tests: String = "1",
-        confirm: String = "1"
-    ) = run("1", choice, name, pid, tests, confirm)
+    private val ProjectRequest?.template get() = (this?.source as? ProjectSource.FromTemplate)?.template
+    private val ProjectRequest?.platforms get() = this?.source as? ProjectSource.FromPlatforms
+
+    // --- templates --------------------------------------------------------------------
 
     @Test
-    fun templatePath_producesTheSelectedTemplate() {
-        val (result, _) = templateRun()
-        assertEquals("library", result?.templateId)
-        assertEquals("MyApp", result?.projectName)
-        assertEquals("com.acme.app", result?.packageId)
-        assertTrue(result?.includeTests == true)
-        assertNull(result?.platforms, "a template run must not also carry platforms")
+    fun aTemplateRunProducesATemplateRequest() {
+        val run = run("1", "3", "MyApp", "com.acme.app", "1")
+        assertEquals(ProjectRequest("MyApp", "com.acme.app", ProjectSource.FromTemplate(Template.Library)), run.result)
     }
 
     @Test
-    fun templatePath_firstOptionIsSharedUi() {
-        assertEquals("shared-ui", templateRun(choice = "1").first?.templateId)
+    fun templatesAreNotAskedAboutTests() {
+        assertFalse(run("1", "3", "MyApp", "com.acme.app", "1").output.contains("Sample tests"))
     }
 
     @Test
-    fun templatePath_toolchainTemplateIsReachable() {
-        assertEquals("shared-ui-toolchain", templateRun(choice = "4").first?.templateId)
+    fun everyTemplateIsOffered() {
+        for ((index, template) in Template.all.withIndex()) {
+            assertEquals(template, run("1", "${index + 1}", "MyApp", "com.acme.app", "1").result.template)
+        }
     }
 
     @Test
-    fun declining_testsIsCarriedThrough() {
-        assertEquals(false, templateRun(tests = "2").first?.includeTests)
-    }
-
-    @Test
-    fun cancellingAtConfirmation_returnsNothing() {
-        assertNull(templateRun(confirm = "3").first)
-    }
-
-    @Test
-    fun emptyAnswers_fallBackToTheDefaults() {
-        val (result, _) = run("1", "3", "", "", "1", "1")
-        assertEquals(ProjectRules.DEFAULT_NAME, result?.projectName)
+    fun emptyAnswersFallBackToTheSharedDefaults() {
+        val result = run("1", "3", "", "", "1").result
+        assertEquals(ProjectRules.DEFAULT_NAME, result?.name)
         assertEquals(ProjectRules.defaultPackageId(ProjectRules.DEFAULT_NAME), result?.packageId)
     }
 
     @Test
-    fun typingBack_returnsToTheTemplateChoice() {
-        // "back" at the name step re-asks for a template, so a second choice is consumed.
-        val (result, output) = run("1", "3", "back", "1", "MyApp", "com.acme.app", "1", "1")
-        assertEquals("shared-ui", result?.templateId, "the second template choice should win")
-        assertTrue(output.split("Pick a template").size > 2, "the template prompt should reappear")
+    fun theDefaultPackageIdFollowsANameChangedOnTheWayBack() {
+        val result = run("1", "3", "First", "back", "Second", "", "1").result
+        assertEquals("Second", result?.name)
+        assertEquals("org.cmp.second", result?.packageId)
     }
 
     @Test
-    fun exhaustedInput_endsTheWizardRatherThanHanging() {
-        // A piped run that stops early must terminate. It previously blocked forever.
-        assertNull(run("1").first)
+    fun typingBackReturnsToTheTemplateChoice() {
+        val run = run("1", "3", "back", "1", "MyApp", "com.acme.app", "1")
+        assertEquals(Template.SharedUi, run.result.template)
+        assertTrue(run.output.split("Pick a template").size > 2, "the template prompt should reappear")
     }
 
     @Test
-    fun exhaustedInput_isReportedSeparatelyFromCancelling() {
-        // main exits 1 on exhausted input and 0 on a cancel, so the two must stay
-        // distinguishable. Both end the wizard with a null result.
-        val recorder = TerminalRecorder(width = 88, height = 30)
-        recorder.inputLines += listOf("1")
-        val wizard = TuiWizard(Terminal(terminalInterface = recorder), interactive = false)
+    fun cancellingAtConfirmationReturnsNothing() {
+        val run = run("1", "3", "MyApp", "com.acme.app", "3")
+        assertNull(run.result)
+        assertFalse(run.exhausted)
+    }
 
-        assertNull(wizard.run())
-        assertTrue(wizard.wasInputExhausted, "running out of input should be recorded")
+    // --- validation, before anything is created ----------------------------------------
+
+    @Test
+    fun anInvalidNameIsReAskedWithoutLosingTheSession() {
+        val run = run("1", "3", "1App", "MyApp", "com.acme.app", "1")
+        assertEquals("MyApp", run.result?.name)
+        assertTrue(run.output.contains("must start with a Latin letter"), run.output)
     }
 
     @Test
-    fun completedRun_doesNotLookLikeExhaustedInput() {
-        val recorder = TerminalRecorder(width = 88, height = 30)
-        recorder.inputLines += listOf("1", "3", "MyApp", "com.acme.app", "1", "1")
-        val wizard = TuiWizard(Terminal(terminalInterface = recorder), interactive = false)
-
-        assertEquals("library", wizard.run()?.templateId)
-        assertTrue(!wizard.wasInputExhausted, "a completed run consumed no missing input")
+    fun anInvalidPackageIdIsReAsked() {
+        val run = run("1", "3", "MyApp", "app", "org.class.app", "com.acme.app", "1")
+        assertEquals("com.acme.app", run.result?.packageId)
+        assertTrue(run.output.contains("at least one '.'"), run.output)
+        assertTrue(run.output.contains("'class' is a Java or Kotlin keyword"), run.output)
     }
 
     @Test
-    fun theNumberedFallbackIsWhatRendered() {
-        val (_, output) = templateRun()
-        assertTrue(output.contains("Use number to select"), "expected the numbered-prompt hint")
-        assertTrue(output.contains("Review your project"), "expected the confirmation summary")
+    fun aNameThatIsAlreadyTakenIsReAsked() {
+        val run = run("1", "3", "Taken", "Free", "com.acme.app", "1", existing = setOf("Taken"))
+        assertEquals("Free", run.result?.name)
+        assertTrue(run.output.contains("'Taken' already exists"), run.output)
+    }
+
+    // --- numbered choices -------------------------------------------------------------
+
+    @Test
+    fun aTypoReAsksInsteadOfCancelling() {
+        val run = run("x", "9", "1", "3", "MyApp", "com.acme.app", "1")
+        assertEquals(Template.Library, run.result.template)
+        assertTrue(run.output.contains("Enter a number from 1 to 2"), run.output)
+    }
+
+    @Test
+    fun qCancelsDeliberately() {
+        val run = run("q")
+        assertNull(run.result)
+        assertFalse(run.exhausted, "quitting is a choice, not missing input")
+        assertTrue(run.output.contains("Cancelled"))
+    }
+
+    @Test
+    fun exhaustedInputEndsTheWizardAndIsReportedAsSuch() {
+        val run = run("1")
+        assertNull(run.result)
+        assertTrue(run.exhausted)
+    }
+
+    @Test
+    fun aCompletedRunIsNotMistakenForExhaustedInput() {
+        assertFalse(run("1", "3", "MyApp", "com.acme.app", "1").exhausted)
+    }
+
+    // --- platforms --------------------------------------------------------------------
+
+    @Test
+    fun aPlatformRunCarriesEveryChoice() {
+        // Toggle iOS off and on again to pick SwiftUI, then decline tests and choose the Kotlin Toolchain.
+        val result = run("2", "2", "2", "2", "6", "MyApp", "com.acme.app", "2", "2", "1").result
+        assertEquals(listOf(PlatformConfig("android", "compose"), PlatformConfig("ios", "swiftui")), result.platforms?.platforms)
+        assertEquals(false, result.platforms?.includeTests)
+        assertEquals(BuildSystem.KOTLIN, result.platforms?.buildSystem)
+    }
+
+    // The label for a platform with a chosen UI used to embed color codes, which defeated the
+    // label parsing, so such a platform could not be deselected.
+    @Test
+    fun aPlatformWithAChosenUiCanBeDeselected() {
+        val result = run("2", "4", "2", "4", "6", "MyApp", "com.acme.app", "1", "1", "1").result
+        assertEquals(listOf("android", "ios"), result.platforms?.platforms?.map { it.name })
+    }
+
+    @Test
+    fun doneWithNothingSelectedIsRefused() {
+        val run = run("2", "1", "2", "6", "3", "6", "MyApp", "com.acme.app", "1", "1", "1")
+        assertEquals(listOf(PlatformConfig("desktop", "compose")), run.result.platforms?.platforms)
+        assertTrue(run.output.contains("Select at least one platform"), run.output)
+    }
+
+    @Test
+    fun serverNeedsNoUiChoice() {
+        val result = run("2", "5", "6", "MyApp", "com.acme.app", "1", "1", "1").result
+        assertEquals(PlatformConfig("server", null), result.platforms?.platforms?.last())
     }
 }
