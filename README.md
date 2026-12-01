@@ -322,7 +322,8 @@ Options:
   --build-system ID    gradle (default) or kotlin, for --platforms only
   --include-tests      Include sample tests, for --platforms only
   --output DIR         Directory to create the project in. Default: the current directory
-  --force              Replace an existing project directory of the same name
+  --force              Replace an existing project directory of the same name: one that is
+                       empty or has settings.gradle.kts, settings.gradle or project.yaml
   --git                Initialize a git repository and commit the generated project
   --offline            Use only the template cache, never the network (--template only)
   --prefetch           Download every pinned template into the cache, then exit
@@ -353,7 +354,8 @@ nothing is generated.
 Names and package IDs follow the same rules as kmp.jetbrains.com: a name starts with a Latin
 letter, and a package ID has at least two segments, none of them a Java keyword. kmpli also
 rejects Kotlin keywords such as `fun` or `object`, which the generator accepts but which would
-produce a package that does not compile.
+produce a package that does not compile, and a name that ends in a space, which would become a
+directory whose name ends in one.
 
 **Output and exit codes.** Progress goes to stdout and every error to stderr. The exit code is
 worth relying on in a script or CI job:
@@ -362,7 +364,8 @@ worth relying on in a script or CI job:
 | --- | --- |
 | `0` | The project was created, or `--help`, `--version`, `--prefetch` or `--update` succeeded |
 | `1` | Generation failed: the target exists, a download or server error, a checksum mismatch, a template missing from the offline cache, or a failed `git` step. Nothing was created |
-| `2` | The command line was invalid. Nothing was downloaded or created |
+| `2` | The command line was invalid, or `--force` named something that is not a project directory. Nothing was downloaded or created |
+| `130` | Interrupted by Ctrl-C (`143` for SIGTERM, `129` for SIGHUP, `0xC000013A` on Windows). Any staging directory was removed first |
 
 When kmp.jetbrains.com rejects a request, its own explanation is shown rather than a bare HTTP
 status.
@@ -413,12 +416,21 @@ kmpli creates `<output>/<name>`, where `--output` defaults to the current direct
 if it does not exist. It downloads and unpacks the archive into a hidden staging directory inside
 that output directory, rewrites the project and runs `git` there, and only then renames the result
 into place. A run that fails or is interrupted therefore never leaves a half-written project, and
-the staging directory is removed on failure too. Nothing outside the staging directory is read or
-changed, and symbolic links are never followed or created.
+the staging directory is removed either way. An interrupt that arrives while the project is staged
+(SIGINT, SIGTERM or SIGHUP, or Ctrl-C, Ctrl-Break or closing the console on Windows) stops the run
+at its next step, and kmpli removes the staging directory before ending as the interrupt asked.
+Nothing outside the staging directory is read or changed, and symbolic links are never followed or
+created.
 
 If `<output>/<name>` already exists, kmpli stops before downloading anything. `--force` replaces
-it instead, deleting the old directory once the new project is ready. The final line of output is
-the absolute path of the new project.
+it instead, deleting the old directory once the new project is ready, but only if it is an empty
+directory or a project, meaning one with a `settings.gradle.kts`, `settings.gradle` or (for the
+Kotlin Toolchain) `project.yaml` at its root. Anything else, including a file, is refused with exit
+code 2 and left untouched, so `--force` cannot delete a directory that only shares the project's
+name. A symbolic link is replaced as a link, and what it points to is never touched.
+
+The final line of output is always `Created ` followed by the absolute path of the new project,
+with or without `--git`, so a script can read the path from it.
 
 ### What kmpli changes in a template
 

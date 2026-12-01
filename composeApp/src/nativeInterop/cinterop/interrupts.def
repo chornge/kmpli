@@ -1,0 +1,132 @@
+package = io.chornge.kmpli.interrupts
+headerFilter = kmpli-interrupts-only
+
+---
+
+/*
+ * In C because a signal handler may only make async-signal-safe calls, and Kotlin/Native code
+ * entered from a signal handler is not one. The handlers below touch nothing but one lock-free
+ * atomic and the async-signal-safe calls POSIX lists.
+ */
+
+#include <signal.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+/* The low two bits hold the phase; the rest hold the interrupt that arrived while staging. */
+#define KMPLI_IDLE 0
+#define KMPLI_STAGING 1
+#define KMPLI_EXITING 2
+#define KMPLI_PHASE 3
+
+static int kmpli_state = KMPLI_IDLE;
+static int kmpli_watching = 0;
+
+static int kmpli_replace_state(int expected, int replacement) {
+    return __atomic_compare_exchange_n(&kmpli_state, &expected, replacement, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+
+static void kmpli_exit_interrupted(int interrupt) {
+#ifdef _WIN32
+    (void) interrupt;
+    ExitProcess(0xC000013A); /* STATUS_CONTROL_C_EXIT, what Windows reports for a Ctrl-C */
+#else
+    sigset_t set;
+    signal(interrupt, SIG_DFL);
+    sigemptyset(&set);
+    sigaddset(&set, interrupt);
+    pthread_sigmask(SIG_UNBLOCK, &set, NULL);
+    raise(interrupt);
+    _exit(128 + interrupt);
+#endif
+}
+
+/* Returns nonzero when nothing is staged, so the process should end as the interrupt asks. */
+static int kmpli_interrupt(int interrupt) {
+    for (;;) {
+        int state = __atomic_load_n(&kmpli_state, __ATOMIC_SEQ_CST);
+        switch (state & KMPLI_PHASE) {
+            case KMPLI_IDLE:
+                if (kmpli_replace_state(state, KMPLI_EXITING)) return 1;
+                break;
+            case KMPLI_STAGING:
+                if (state != KMPLI_STAGING || kmpli_replace_state(state, KMPLI_STAGING | interrupt << 2)) return 0;
+                break;
+            default:
+                return 1;
+        }
+    }
+}
+
+#ifdef _WIN32
+static BOOL WINAPI kmpli_on_console_event(DWORD event) {
+    if (kmpli_interrupt(1)) kmpli_exit_interrupted(1);
+    /* Windows ends the process as soon as this returns for these, so wait for the cleanup. */
+    if (event == CTRL_CLOSE_EVENT || event == CTRL_LOGOFF_EVENT || event == CTRL_SHUTDOWN_EVENT) Sleep(INFINITE);
+    return TRUE;
+}
+#else
+static void kmpli_on_signal(int number) {
+    if (kmpli_interrupt(number)) kmpli_exit_interrupted(number);
+}
+#endif
+
+static void kmpli_watch_interrupts(void) {
+    if (kmpli_watching) return;
+    kmpli_watching = 1;
+#ifdef _WIN32
+    SetConsoleCtrlHandler(kmpli_on_console_event, TRUE);
+#else
+    int signals[] = {SIGINT, SIGTERM, SIGHUP};
+    for (unsigned i = 0; i < sizeof signals / sizeof signals[0]; i++) {
+        struct sigaction previous;
+        struct sigaction action;
+        /* A signal ignored on entry stays ignored: nohup relies on it for SIGHUP. */
+        if (sigaction(signals[i], NULL, &previous) != 0 || previous.sa_handler == SIG_IGN) continue;
+        memset(&action, 0, sizeof action);
+        action.sa_handler = kmpli_on_signal;
+        action.sa_flags = SA_RESTART;
+        sigemptyset(&action.sa_mask);
+        sigaction(signals[i], &action, NULL);
+    }
+#endif
+}
+
+static void kmpli_begin_staging(void) {
+    kmpli_watch_interrupts();
+    while (!kmpli_replace_state(KMPLI_IDLE, KMPLI_STAGING)) {
+        /* An interrupt is already ending the process, so nothing may be created now. */
+#ifdef _WIN32
+        Sleep(INFINITE);
+#else
+        pause();
+#endif
+    }
+}
+
+/* Returns the interrupt that arrived while staging, or 0 if none did. */
+static int kmpli_end_staging(void) {
+    return __atomic_exchange_n(&kmpli_state, KMPLI_IDLE, __ATOMIC_SEQ_CST) >> 2;
+}
+
+static int kmpli_interrupt_pending(void) {
+    return __atomic_load_n(&kmpli_state, __ATOMIC_SEQ_CST) >> 2;
+}
+
+/* system() ignores SIGINT while its command runs, so a Ctrl-C then reaches only the command. */
+static void kmpli_command_finished(int status) {
+#ifndef _WIN32
+    if (status != -1 && WIFSIGNALED(status) && WTERMSIG(status) == SIGINT && kmpli_interrupt(SIGINT)) {
+        kmpli_exit_interrupted(SIGINT);
+    }
+#else
+    (void) status;
+#endif
+}

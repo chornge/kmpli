@@ -2,10 +2,14 @@ package io.chornge.kmpli
 
 import kotlinx.cinterop.convert
 import okio.Path
+import platform.posix.SIGINT
+import platform.posix.SIGTERM
 import platform.posix.chmod
+import platform.posix.raise
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -72,6 +76,7 @@ class InstallerTest {
     @Test
     fun forceReplacesTheExistingTarget() {
         val output = freshTempDir("install-force")
+        (output / "MyApp/settings.gradle.kts").writeText("rootProject.name = \"MyApp\"")
         (output / "MyApp/stale.txt").writeText("old")
 
         installer.install(archive, plan(output, force = true))
@@ -84,6 +89,7 @@ class InstallerTest {
     @Test
     fun forceReplacesAProjectHoldingReadOnlyFiles() {
         val output = freshTempDir("install-force-readonly")
+        (output / "MyApp/settings.gradle.kts").writeText("")
         val gitObject = output / "MyApp/.git/objects/ab/cdef"
         gitObject.writeText("blob")
         chmod(gitObject.toString(), "444".toInt(8).convert())
@@ -92,6 +98,86 @@ class InstallerTest {
 
         assertFalse((output / "MyApp/.git").exists(), "the old project should be gone")
         assertEquals(listOf("MyApp"), fs.list(output).map { it.name }, "staging must be cleaned up")
+    }
+
+    @Test
+    fun forceReplacesAnEmptyDirectory() {
+        val output = freshTempDir("install-force-empty")
+        fs.createDirectories(output / "MyApp")
+
+        installer.install(archive, plan(output, force = true))
+
+        assertEquals("MyApp", (output / "MyApp/README.md").readText())
+    }
+
+    @Test
+    fun forceReplacesGroovyAndKotlinToolchainProjects() {
+        for (marker in listOf("settings.gradle", "project.yaml")) {
+            val output = freshTempDir("install-force-$marker")
+            (output / "MyApp/$marker").writeText("")
+
+            installer.install(archive, plan(output, force = true))
+
+            assertFalse((output / "MyApp/$marker").exists(), "a project with $marker should have been replaced")
+        }
+    }
+
+    @Test
+    fun forceRefusesADirectoryThatIsNotAProject() {
+        val output = freshTempDir("install-force-precious")
+        (output / "MyApp/notes.txt").writeText("notes")
+        (output / "MyApp/sub/data.txt").writeText("data")
+
+        val message = assertFailsWith<GenerationException> { installer.install(archive, plan(output, force = true)) }.message!!
+
+        assertTrue(message.contains("MyApp") && message.contains("is not empty") && message.contains("settings.gradle.kts"), message)
+        assertEquals("notes", (output / "MyApp/notes.txt").readText())
+        assertEquals("data", (output / "MyApp/sub/data.txt").readText())
+        assertTrue(leftovers(output).isEmpty(), "staging must be cleaned up: ${leftovers(output)}")
+    }
+
+    @Test
+    fun forceRefusesAFile() {
+        val output = freshTempDir("install-force-file")
+        (output / "MyApp").writeText("a file, not a directory")
+
+        val message = assertFailsWith<GenerationException> { installer.install(archive, plan(output, force = true)) }.message!!
+
+        assertTrue(message.contains("it is a file"), message)
+        assertEquals("a file, not a directory", (output / "MyApp").readText())
+    }
+
+    @Test
+    fun forceReplacesASymbolicLinkWithoutTouchingWhatItPointsTo() {
+        if (isWindows()) return
+        val output = freshTempDir("install-force-link")
+        (output / "Precious/notes.txt").writeText("notes")
+        fs.createSymlink(output / "MyApp", output / "Precious")
+
+        installer.install(archive, plan(output, force = true))
+
+        assertEquals(null, fs.metadata(output / "MyApp").symlinkTarget, "the link should have been replaced")
+        assertEquals("MyApp", (output / "MyApp/README.md").readText())
+        assertEquals(listOf("notes.txt"), fs.list(output / "Precious").map { it.name })
+    }
+
+    @Test
+    fun forceChecksTheTargetAgainBeforeReplacingIt() {
+        val output = freshTempDir("install-force-recheck")
+        (output / "MyApp/settings.gradle.kts").writeText("")
+        // The directory stops being a project while the new one is generated.
+        val shell = ShellDuringAdd {
+            fs.delete(output / "MyApp/settings.gradle.kts")
+            (output / "MyApp/notes.txt").writeText("notes")
+            0
+        }
+
+        assertFailsWith<GenerationException> {
+            Installer(git = Git(shell)).install(archive, plan(output, force = true).copy(git = true))
+        }
+
+        assertEquals("notes", (output / "MyApp/notes.txt").readText())
+        assertTrue(leftovers(output).isEmpty(), "staging must be cleaned up: ${leftovers(output)}")
     }
 
     @Test
@@ -107,6 +193,7 @@ class InstallerTest {
     @Test
     fun aFailedForcedGenerationKeepsTheOriginal() {
         val output = freshTempDir("install-fail-force")
+        (output / "MyApp/settings.gradle.kts").writeText("")
         (output / "MyApp/mine.txt").writeText("keep me")
 
         assertFailsWith<GenerationException> { installer.install(byteArrayOf(1, 2, 3), plan(output, force = true)) }
@@ -212,6 +299,84 @@ class InstallerTest {
         Installer(git = Git(shell)).install(archive, plan(freshTempDir("install-no-git")))
         assertTrue(shell.calls.isEmpty())
     }
+
+    // --- interrupts -------------------------------------------------------------------
+
+    private class HeldInterrupts : Interrupts {
+        var arrived = false
+        var endedInterrupted = false
+        override fun beginStaging() = Unit
+        override fun endStaging() {
+            endedInterrupted = arrived
+        }
+        override fun pending() = arrived
+    }
+
+    // Runs [onAdd] at `git add`, by which point the project is fully staged.
+    private class ShellDuringAdd(val onAdd: (String) -> Int) : CommandRunner {
+        override fun run(directory: String, command: String): Int =
+            if (command.startsWith("git add")) onAdd(directory) else 0
+    }
+
+    @Test
+    fun anInterruptWhileStagedLeavesNothingBehind() {
+        val output = freshTempDir("interrupt-held")
+        val interrupts = HeldInterrupts()
+        val shell = ShellDuringAdd { interrupts.arrived = true; 0 }
+
+        assertFailsWith<InterruptedException> {
+            Installer(git = Git(shell), interrupts = interrupts).install(archive, plan(output).copy(git = true))
+        }
+
+        assertTrue(interrupts.endedInterrupted, "staging must end knowing it was interrupted")
+        assertTrue(fs.list(output).isEmpty(), "neither the project nor staging may remain: ${fs.list(output)}")
+    }
+
+    @Test
+    fun anInterruptWhileForcingKeepsTheOriginal() {
+        val output = freshTempDir("interrupt-force")
+        (output / "MyApp/settings.gradle.kts").writeText("")
+        (output / "MyApp/mine.txt").writeText("keep me")
+        val interrupts = HeldInterrupts()
+        val shell = ShellDuringAdd { interrupts.arrived = true; 0 }
+
+        assertFailsWith<InterruptedException> {
+            Installer(git = Git(shell), interrupts = interrupts).install(archive, plan(output, force = true).copy(git = true))
+        }
+
+        assertEquals("keep me", (output / "MyApp/mine.txt").readText())
+        assertTrue(leftovers(output).isEmpty(), "staging must be cleaned up: ${leftovers(output)}")
+    }
+
+    private fun assertSignalRemovesStaging(signal: Int, label: String, onAdd: (String) -> Int) {
+        if (isWindows()) return
+        val output = freshTempDir(label)
+        val ended = mutableListOf<Int>()
+        val interrupts = NativeInterrupts(terminate = { ended += it })
+
+        assertFails {
+            Installer(git = Git(ShellDuringAdd(onAdd)), interrupts = interrupts).install(archive, plan(output).copy(git = true))
+        }
+
+        assertEquals(listOf(signal), ended, "the process must end as signal $signal would")
+        assertTrue(fs.list(output).isEmpty(), "neither the project nor staging may remain: ${fs.list(output)}")
+        assertFalse(interrupts.pending(), "a handled interrupt must not carry over")
+        Installer(interrupts = interrupts).install(archive, plan(output))
+        assertTrue(ended.size == 1 && (output / "MyApp/README.md").exists(), "the next run must be unaffected")
+    }
+
+    @Test
+    fun sigintWhileStagedRemovesStaging() =
+        assertSignalRemovesStaging(SIGINT, "interrupt-sigint") { raise(SIGINT); 0 }
+
+    @Test
+    fun sigtermWhileStagedRemovesStaging() =
+        assertSignalRemovesStaging(SIGTERM, "interrupt-sigterm") { raise(SIGTERM); 0 }
+
+    // system() shields kmpli from SIGINT while git runs, so a Ctrl-C there only kills git.
+    @Test
+    fun ctrlCReachingOnlyGitRemovesStaging() =
+        assertSignalRemovesStaging(SIGINT, "interrupt-child") { SystemShell.run(it, "kill -INT \$\$") }
 
     // --- symbolic links ---------------------------------------------------------------
 

@@ -55,12 +55,13 @@ class Kmpli(
     }
 
     private suspend fun generate(request: ProjectRequest) {
-        if (!request.force) {
-            io.existingTarget(request.outputDir, request.name)?.let { existing ->
+        io.existingTarget(request.outputDir, request.name)?.let { existing ->
+            if (!request.force) {
                 generationFailed(
-                    "$existing already exists. Use --force to replace it, or --output to generate elsewhere."
+                    "${existing.path} already exists. Use --force to replace it, or --output to generate elsewhere."
                 )
             }
+            existing.forceRefusal?.let(::invalidInput)
         }
         if (request.git && !io.gitAvailable()) generationFailed("--git needs git on your PATH")
         val (archive, rewrite) = when (val source = request.source) {
@@ -69,8 +70,9 @@ class Kmpli(
         }
         val plan = InstallPlan(request.outputDir, request.name, request.force, rewrite, request.git)
         val path = io.install(archive, plan)
-        io.printLine("Created $path")
         if (request.git) io.printLine("Initialized a git repository with the generated files as its first commit")
+        // Scripts read the project's path from the last line.
+        io.printLine("Created $path")
     }
 
     private suspend fun downloadTemplate(request: ProjectRequest, template: Template): Pair<ByteArray, Rewrite> {
@@ -221,7 +223,8 @@ private val HELP = """
       --build-system ID    gradle (default) or kotlin, for --platforms only
       --include-tests      Include sample tests, for --platforms only
       --output DIR         Directory to create the project in. Default: the current directory
-      --force              Replace an existing project directory of the same name
+      --force              Replace an existing project directory of the same name: one that is
+                           empty or has settings.gradle.kts, settings.gradle or project.yaml
       --git                Initialize a git repository and commit the generated project
       --offline            Use only the template cache, never the network (--template only)
       --prefetch           Download every pinned template into the cache, then exit

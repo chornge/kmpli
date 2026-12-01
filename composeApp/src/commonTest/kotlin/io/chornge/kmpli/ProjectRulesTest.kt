@@ -21,9 +21,26 @@ class ProjectRulesTest {
     // kmp.jetbrains.com answers "Project name must start with Latin character" for these.
     @Test
     fun names_mustStartWithALetter() {
-        for (name in listOf("1App", "-app", "_app", " app")) {
+        for (name in listOf("1App", "-app", "_app")) {
             assertTrue(ProjectRules.nameError(name)!!.contains("start with a Latin letter"), name)
         }
+    }
+
+    // The name becomes a directory, and a trailing space in a directory name is easy to miss.
+    @Test
+    fun names_mustNotStartOrEndWithWhitespace() {
+        for (name in listOf("Trail ", " Trail", "Trail\t", "  Trail  ")) {
+            assertEquals(
+                "Project name must not start or end with whitespace: '$name'. Did you mean 'Trail'?",
+                ProjectRules.nameError(name),
+                name
+            )
+        }
+        assertEquals(
+            "Project name must not start or end with whitespace: ' 1App'.",
+            ProjectRules.nameError(" 1App"),
+            "a trimmed name that is still invalid is not suggested"
+        )
     }
 
     @Test

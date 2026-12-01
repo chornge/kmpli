@@ -13,9 +13,13 @@ import kotlin.random.Random
 
 private const val READ_WRITE = 0b110_110_110
 
+// The files a Gradle build or the Kotlin Toolchain needs at a project's root.
+private val PROJECT_FILES = listOf("settings.gradle.kts", "settings.gradle", "project.yaml")
+
 internal class Installer(
     private val fileSystem: FileSystem = FileSystem.SYSTEM,
-    private val git: Git = Git()
+    private val git: Git = Git(),
+    private val interrupts: Interrupts = NativeInterrupts()
 ) {
 
     fun existingTarget(outputDir: String, directoryName: String): Path? {
@@ -35,17 +39,22 @@ internal class Installer(
         ensureAvailable(target, plan.force)
 
         val staging = outputDir / ".kmpli-${getpid()}-${Random.nextInt(0, Int.MAX_VALUE)}"
-        fileSystem.createDirectory(staging, mustCreate = true)
-        try {
-            val unpacked = staging / "unpacked"
-            Zip.extract(archive, unpacked, fileSystem)
-            val project = singleTopLevelDirectory(unpacked)
-            applyRewrite(project, plan.rewrite)
-            if (plan.git) git.commitEverything(fileSystem.canonicalize(project))
-            ensureAvailable(target, plan.force)
-            moveIntoPlace(project, target, staging / "replaced")
-        } finally {
-            runCatching { deleteTree(staging) }
+        interrupts.staging {
+            fileSystem.createDirectory(staging, mustCreate = true)
+            try {
+                val unpacked = staging / "unpacked"
+                Zip.extract(archive, unpacked, fileSystem)
+                interrupts.stopIfInterrupted()
+                val project = singleTopLevelDirectory(unpacked)
+                applyRewrite(project, plan.rewrite)
+                interrupts.stopIfInterrupted()
+                if (plan.git) git.commitEverything(fileSystem.canonicalize(project))
+                interrupts.stopIfInterrupted()
+                ensureAvailable(target, plan.force)
+                moveIntoPlace(project, target, staging / "replaced")
+            } finally {
+                runCatching { deleteTree(staging) }
+            }
         }
         return fileSystem.canonicalize(target)
     }
@@ -63,10 +72,29 @@ internal class Installer(
         fileSystem.deleteRecursively(path, mustExist = false)
     }
 
+    /** Why --force must not replace [target], or null when it may. */
+    fun forceRefusal(target: Path): String? {
+        val metadata = fileSystem.metadataOrNull(target)
+        val reason = when {
+            // Only the link itself is ever moved or deleted, so what it points to is never at risk.
+            metadata == null || metadata.symlinkTarget != null -> null
+            !metadata.isDirectory -> "it is a file"
+            fileSystem.listOrNull(target)?.isEmpty() == true -> null
+            PROJECT_FILES.any { fileSystem.metadataOrNull(target / it)?.isRegularFile == true } -> null
+            else -> "it is not empty, and has no settings.gradle.kts, settings.gradle or project.yaml at its root"
+        }
+        return reason?.let {
+            "--force only replaces an empty directory or a project, so it will not replace $target: $it. " +
+                "Remove or rename it yourself, or choose another --name or --output."
+        }
+    }
+
     private fun ensureAvailable(target: Path, force: Boolean) {
-        if (!force && fileSystem.metadataOrNull(target) != null) {
+        if (fileSystem.metadataOrNull(target) == null) return
+        if (!force) {
             generationFailed("$target already exists. Use --force to replace it, or --output to generate elsewhere.")
         }
+        forceRefusal(target)?.let(::generationFailed)
     }
 
     private fun singleTopLevelDirectory(unpacked: Path): Path {

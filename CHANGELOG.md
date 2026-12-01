@@ -5,6 +5,52 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.1] - 2026-12-01
+
+Fixes four problems an audit of v1.8.0 found. Worth upgrading if you use `--force`, interrupt
+kmpli, or read its output from a script.
+
+### Fixed
+
+- `--force` deleted whatever had the project's name without checking it was a project, so
+  `--name=Notes --force` would erase an unrelated `Notes` directory and everything in it. It now
+  replaces only an empty directory or a project, meaning one with a `settings.gradle.kts`,
+  `settings.gradle` or `project.yaml` at its root. The last is what Kotlin Toolchain projects have
+  instead of a settings file, so kmpli can still replace the toolchain projects it generates.
+  Anything else, a file included, is refused with exit code 2 before anything is downloaded, with a
+  message that names it and says why. The check runs again just before the old directory is
+  replaced. A symbolic link is still replaced as a link, without touching what it points to
+- An interrupted run left its `.kmpli-<pid>-<n>` staging directory in the output directory, though
+  the README said it was removed. SIGINT, SIGTERM and SIGHUP, and on Windows Ctrl-C, Ctrl-Break and
+  closing the console, are now held while a project is staged: kmpli stops at its next step,
+  removes the staging directory, then ends as the interrupt asked, with exit code 130 for Ctrl-C,
+  143 for SIGTERM and 129 for SIGHUP. A Ctrl-C while `--git` is committing counts as an interrupt
+  too, rather than failing as a git error. An interrupt at any other time, such as during a
+  download, still ends kmpli at once, and a signal ignored when kmpli started, as `nohup` ignores
+  SIGHUP, stays ignored
+- With `--git`, the last line of output was the git message rather than the project's path, which
+  the README tells scripts to rely on. `Created <path>` is now always the last line
+- `--name` accepted trailing whitespace, so `--name="Trail "` created a directory whose name ends in
+  a space. A name that starts or ends with whitespace is now rejected with exit code 2 and a
+  suggestion, as in "Did you mean 'Trail'?". Leading whitespace was already rejected, with a less
+  helpful message. The wizard trims what is typed, so it is unaffected
+
+### Added
+
+- The smoke test interrupts real runs while a slow `git` holds them in staging: SIGINT sent to the
+  whole process group, as a terminal sends Ctrl-C, then SIGTERM and SIGHUP sent to kmpli alone. It
+  checks the exit status and that nothing is left behind. It also checks that `--force` refuses a
+  directory that is not a project and replaces an empty one, and that the last line of output is
+  the project's path. The unit tests raise real signals during staging on macOS and Linux. The
+  suite is now 175 tests
+
+### Changed
+
+- The interrupt handlers are written in C and built with cinterop, because a signal handler may
+  only make async-signal-safe calls and Kotlin/Native code is not one.
+  `kotlin.mpp.enableCInteropCommonization` is now on, since `nativeMain` is shared by two targets on
+  a Linux host
+
 ## [1.8.0] - 2026-11-30
 
 Worth upgrading if you generate from templates, call kmpli from scripts, or installed it with the

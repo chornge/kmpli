@@ -30,7 +30,7 @@ internal object SystemShell : CommandRunner {
         }
         if (previous == null || chdir(directory) != 0) return -1
         return try {
-            system(command)
+            system(command).also(NativeInterrupts::commandFinished)
         } finally {
             chdir(previous)
         }
