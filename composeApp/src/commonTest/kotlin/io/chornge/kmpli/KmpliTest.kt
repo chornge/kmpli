@@ -51,6 +51,26 @@ class KmpliTest {
 
     private fun run(vararg args: String): Int = cli.run(arrayOf(*args))
 
+    private val fakeArchive = "fake-zip-data".encodeToByteArray()
+
+    private val fakeTemplate = Template(
+        id = "fake",
+        description = "Fake",
+        source = Pin("Kotlin/fake", "main", "0123456789abcdef0123456789abcdef01234567", Sha256.hex(fakeArchive)),
+        oldPackageId = "com.jetbrains.kmpapp"
+    )
+
+    private fun templateRequest(force: Boolean = false, outputDir: String = ".") = ProjectRequest(
+        name = "Foo",
+        packageId = "org.foo.app",
+        source = ProjectSource.FromTemplate(fakeTemplate),
+        outputDir = outputDir,
+        force = force
+    )
+
+    private fun request(vararg args: String): ProjectRequest =
+        (parseCommandLine(arrayOf(*args)) as Command.Generate).request
+
     private fun assertUsageError(vararg args: String, expected: String) {
         val code = run(*args)
         assertEquals(Kmpli.EXIT_USAGE, code, "exit code for ${args.toList()}")
@@ -174,8 +194,11 @@ class KmpliTest {
 
     @Test
     fun valuesMayFollowAsSeparateArguments() {
-        assertEquals(Kmpli.EXIT_OK, run("--name", "Foo", "--pid", "org.foo.app", "--template", "library", "--output", "out"))
-        assertEquals("out", io.installs.single().outputDir)
+        val parsed = request("--name", "Foo", "--pid", "org.foo.app", "--template", "library", "--output", "out", "--force")
+        assertEquals(
+            ProjectRequest("Foo", "org.foo.app", ProjectSource.FromTemplate(Template.Library), "out", force = true),
+            parsed
+        )
     }
 
     // --- failures ---------------------------------------------------------------------
@@ -226,9 +249,9 @@ class KmpliTest {
     // --- generation -------------------------------------------------------------------
 
     @Test
-    fun templateGeneration_downloadsOnceAndInstallsIntoTheCurrentDirectory() {
-        assertEquals(Kmpli.EXIT_OK, run("--template=shared-ui", "--name=Foo", "--pid=org.foo.app"))
-        assertEquals(1, io.httpCalls.size)
+    fun templateGeneration_downloadsThePinnedCommitAndInstallsIt() {
+        assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest()))
+        assertEquals(listOf(fakeTemplate.source.url), io.httpCalls)
         val plan = io.installs.single()
         assertEquals(".", plan.outputDir)
         assertEquals("Foo", plan.directoryName)
@@ -236,8 +259,22 @@ class KmpliTest {
     }
 
     @Test
+    fun templateGeneration_reportsTheCommitAndTheVerifiedHash() {
+        cli.create(templateRequest())
+        assertTrue(io.printed.any { it.contains("Kotlin/fake at commit 0123456789ab (main)") }, io.printed.toString())
+        assertTrue(io.printed.any { it == "Verified SHA-256 ${fakeTemplate.source.sha256}" }, io.printed.toString())
+    }
+
+    @Test
+    fun anArchiveThatDoesNotMatchItsPinIsRefused() {
+        assertEquals(Kmpli.EXIT_FAILED, run("--template=library", "--name=Foo", "--pid=org.foo.app"))
+        assertTrue(io.errors.first().contains("does not match its pinned SHA-256"), io.errors.toString())
+        assertTrue(io.installs.isEmpty(), "an unverified archive must never be installed")
+    }
+
+    @Test
     fun theFinalPathIsReported() {
-        run("--template=library", "--name=Foo", "--pid=org.foo.app", "--output=projects")
+        cli.create(templateRequest(outputDir = "projects"))
         assertEquals("Created /abs/projects/Foo", io.printed.last())
     }
 
@@ -254,7 +291,7 @@ class KmpliTest {
     @Test
     fun forceReplacesAnExistingTarget() {
         io.existing += "./Foo"
-        assertEquals(Kmpli.EXIT_OK, run("--template=library", "--name=Foo", "--pid=org.foo.app", "--force"))
+        assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest(force = true)))
         assertTrue(io.installs.single().force)
     }
 
@@ -268,9 +305,10 @@ class KmpliTest {
 
     @Test
     fun defaultsAreAppliedWhenNameAndPackageAreOmitted() {
-        assertEquals(Kmpli.EXIT_OK, run("--template=library"))
-        assertEquals("CMPProject", io.installs.single().directoryName)
-        assertTrue(io.installs.single().rewrite.replacements.contains("io.github.kotlin.fibonacci" to "org.cmp.cmpproject"))
+        val parsed = request("--template=library")
+        assertEquals("CMPProject", parsed.name)
+        assertEquals("org.cmp.cmpproject", parsed.packageId)
+        assertEquals(".", parsed.outputDir)
     }
 
     @Test

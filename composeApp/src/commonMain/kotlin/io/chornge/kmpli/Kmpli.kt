@@ -65,6 +65,9 @@ class Kmpli(private val io: Platform = Platform()) {
 
     private suspend fun downloadTemplate(request: ProjectRequest, template: Template): Pair<ByteArray, Rewrite> {
         io.printLine("Generating ${request.name} from template ${template.id} (${template.description})")
+        io.printLine("Source: ${template.source.label}")
+        val archive = io.download(template.source.url)
+        verify(template, archive)
         val rewrite = Rewrite(
             replacements = listOf(
                 template.oldPackageId to request.packageId,
@@ -73,7 +76,18 @@ class Kmpli(private val io: Platform = Platform()) {
             ),
             packageMoves = listOf(template.oldPackageId.replace('.', '/') to request.packageId.replace('.', '/'))
         )
-        return io.download(template.url) to rewrite
+        return archive to rewrite
+    }
+
+    private fun verify(template: Template, archive: ByteArray) {
+        val actual = Sha256.hex(archive)
+        if (actual != template.source.sha256) {
+            generationFailed(
+                "The ${template.id} archive does not match its pinned SHA-256, so it was not used.\n" +
+                    "  expected ${template.source.sha256}\n  received $actual"
+            )
+        }
+        io.printLine("Verified SHA-256 $actual")
     }
 
     private suspend fun downloadFromGenerator(
