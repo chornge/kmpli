@@ -34,7 +34,6 @@ SCRIPT = [
     (0.9, ENTER,          ""),
     (1.4, b"com.acme.kmp", "type a package id"),
     (0.9, ENTER,          ""),
-    (1.4, ENTER,          "include sample tests"),
     (1.8, ENTER,          "confirm and generate"),
 ]
 
