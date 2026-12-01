@@ -1,5 +1,6 @@
 name: Release
 
+# Actions are pinned to commit SHAs, with the release they correspond to in a trailing comment.
 on:
   push:
     tags: [ "v*.*.*" ]
@@ -10,28 +11,22 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  # The released version comes from the pushed tag, but gradle/libs.versions.toml
-  # declares it too and it is compiled into the binary as KMPLI_VERSION. Fail here
-  # rather than after burning four build runners if the two disagree. The condition
-  # sits on the step, not the job, so a workflow_dispatch run (which has no tag)
-  # does not cascade-skip build-binaries, which needs this job.
+  # The tag and appVersion in gradle/libs.versions.toml must agree, because appVersion is what
+  # `kmpli --version` reports. Checked first so a mismatch fails before any runner builds.
   verify-version:
     name: Verify version
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Must run from a tag, and the tag must match appVersion
         run: |
-          # Fails closed rather than skipping. A workflow_dispatch from a branch used to skip
-          # this step, succeed the job, and let create-release publish a release literally named
-          # "refs/heads/main", then auto-merge a manifest PR with that as the version. Dispatch
-          # from a tag ref is still fine and is the supported way to re-run a failed release.
+          # Fails closed: a dispatch from a branch would otherwise publish a release named after it.
           case "$GITHUB_REF" in
             refs/tags/*) ;;
             *)
@@ -54,6 +49,8 @@ jobs:
 
           echo "tag $GITHUB_REF_NAME matches appVersion $DECLARED"
 
+  # Each binary is smoke-tested here, on the runner that built it, and the release publishes
+  # exactly these artifacts. Nothing is rebuilt after it has been tested.
   build-binaries:
     name: Build ${{ matrix.target }}
     needs: verify-version
@@ -91,16 +88,16 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup JDK-17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: "temurin"
           java-version: "17"
 
       - name: Cache Gradle
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches
@@ -110,7 +107,7 @@ jobs:
             ${{ runner.os }}-${{ matrix.target }}-gradle-
 
       - name: Cache Kotlin/Native
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.konan
           key: ${{ runner.os }}-${{ matrix.target }}-konan-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
@@ -127,9 +124,6 @@ jobs:
         if: startsWith(matrix.os, 'ubuntu')
         run: |
           sudo apt-get update
-          # zlib1g-dev provides the libz.so symlink that -lz resolves against; ktor's klib
-          # declares that -lz itself. libcurl/libssl are no longer linked (ktor bundles its
-          # own) but are left here because the runner may build other things against them.
           sudo apt-get install -y libcurl4-openssl-dev libssl-dev zlib1g-dev
 
       # Kept identical to .github/workflows/build.yml; see the comments there.
@@ -150,28 +144,13 @@ jobs:
 
           sudo dpkg --add-architecture arm64
 
-          # Every suite the amd64 side has must be mirrored for arm64. Packages such as
-          # libcurl4t64 are Multi-Arch: same, which requires identical versions across
-          # architectures, so if arm64 cannot see a suite that amd64 can, the two drift and
-          # install fails with "not going to be installed". That is exactly what happened when
-          # noble-security published 8.5.0-2ubuntu10.16 while this list only reached
-          # noble-updates at 10.15.
           for suite in "$codename" "$codename-updates" "$codename-security" "$codename-backports"; do
             echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports $suite main restricted universe multiverse"
           done | sudo tee /etc/apt/sources.list.d/arm64-ports.list >/dev/null
 
           sudo apt-get update
-
-          # zlib is the only external library the aarch64 link needs; ktor's klib bundles
-          # libcurl, OpenSSL and their closure and asks for -lz itself. See the comment in
-          # composeApp/build.gradle.kts. The -dev package rather than the runtime one, because
-          # it ships the unversioned libz.so symlink that -lz resolves against; zlib1g alone
-          # provides only libz.so.1.
           sudo apt-get install -y zlib1g-dev:arm64
-
-          echo "--- libz.so must exist or -lz cannot resolve ---"
-          test -e /usr/lib/aarch64-linux-gnu/libz.so \
-            || { echo "::error::arm64 libz.so missing"; exit 1; }
+          test -e /usr/lib/aarch64-linux-gnu/libz.so || { echo "::error::arm64 libz.so missing"; exit 1; }
 
       - name: Windows Dependencies
         if: startsWith(matrix.os, 'windows')
@@ -182,57 +161,77 @@ jobs:
 
       - name: Build
         shell: bash
-        run: |
-          chmod +x gradlew
-          ./gradlew compileKotlin${{ matrix.target }} linkReleaseExecutable${{ matrix.target }}
+        run: ./gradlew compileKotlin${{ matrix.target }} linkReleaseExecutable${{ matrix.target }}
+
+      - name: Smoke Test
+        if: matrix.target != 'LinuxArm64'
+        shell: bash
+        run: scripts/smoke-test.sh "${{ matrix.binary_path }}"
 
       - name: Upload Binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.binary_name }}
           path: ${{ matrix.binary_path }}
+          if-no-files-found: error
           retention-days: 1
 
-  create-release:
-    name: Create Release
+  smoke-test-linux-arm64:
+    name: Smoke Test LinuxArm64
     needs: build-binaries
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download aarch64 Binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kmpli-linux-arm64
+          path: arm64
+
+      - name: Smoke Test
+        run: |
+          chmod +x arm64/kmpli.kexe
+          scripts/smoke-test.sh arm64/kmpli.kexe
+
+  create-release:
+    name: Create Release
+    needs: [build-binaries, smoke-test-linux-arm64]
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Download All Binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release-binaries
 
       - name: Prepare Release Assets
         run: |
+          set -eu
           mkdir -p release
 
-          # Copy and rename binaries
           cp release-binaries/kmpli-macos-x64/kmpli.kexe release/kmpli-macos-x64
           cp release-binaries/kmpli-macos-arm64/kmpli.kexe release/kmpli-macos-arm64
           cp release-binaries/kmpli-linux-x64/kmpli.kexe release/kmpli-linux-x64
           cp release-binaries/kmpli-linux-arm64/kmpli.kexe release/kmpli-linux-arm64
           cp release-binaries/kmpli-windows-x64.exe/kmpli.exe release/kmpli-windows-x64.exe
-
           chmod +x release/kmpli-*
 
-          # Compute SHA256 hashes
-          echo "SHA_MACOS_X64=$(sha256sum release/kmpli-macos-x64 | cut -d ' ' -f 1)" >> $GITHUB_ENV
-          echo "SHA_MACOS_ARM64=$(sha256sum release/kmpli-macos-arm64 | cut -d ' ' -f 1)" >> $GITHUB_ENV
-          echo "SHA_LINUX_X64=$(sha256sum release/kmpli-linux-x64 | cut -d ' ' -f 1)" >> $GITHUB_ENV
-          echo "SHA_LINUX_ARM64=$(sha256sum release/kmpli-linux-arm64 | cut -d ' ' -f 1)" >> $GITHUB_ENV
-          echo "SHA_WINDOWS_X64=$(sha256sum release/kmpli-windows-x64.exe | cut -d ' ' -f 1)" >> $GITHUB_ENV
-
-          # Create source archive
           VERSION=${GITHUB_REF/refs\/tags\//}
-          echo "RELEASE_NAME=$VERSION" >> $GITHUB_ENV
-          echo "VERSION_NUMBER=${VERSION#v}" >> $GITHUB_ENV
+          echo "RELEASE_NAME=$VERSION" >> "$GITHUB_ENV"
+          echo "VERSION_NUMBER=${VERSION#v}" >> "$GITHUB_ENV"
 
           zip -r "release/kmpli-source.zip" . \
             -x ".DS_Store" \
@@ -246,14 +245,36 @@ jobs:
                "release/*" \
                "release-binaries/*"
 
+          # The launchers refuse any binary that does not match this file.
+          (cd release && sha256sum kmpli-* > SHA256SUMS)
+          cat release/SHA256SUMS
+
+          sha_of() { awk -v f="$1" '$2 == f { print $1 }' release/SHA256SUMS; }
+          {
+            echo "SHA_MACOS_X64=$(sha_of kmpli-macos-x64)"
+            echo "SHA_MACOS_ARM64=$(sha_of kmpli-macos-arm64)"
+            echo "SHA_LINUX_X64=$(sha_of kmpli-linux-x64)"
+            echo "SHA_LINUX_ARM64=$(sha_of kmpli-linux-arm64)"
+            echo "SHA_WINDOWS_X64=$(sha_of kmpli-windows-x64.exe)"
+          } >> "$GITHUB_ENV"
+
+      - name: Attest Build Provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/kmpli-macos-x64
+            release/kmpli-macos-arm64
+            release/kmpli-linux-x64
+            release/kmpli-linux-arm64
+            release/kmpli-windows-x64.exe
+            release/kmpli-source.zip
+
       - name: Generate Changelog
         run: |
-          # Get all commits from the previous tag to this tag
           PREV_TAG=$(git describe --tags --abbrev=0 ${GITHUB_REF}^ 2>/dev/null || echo "")
           if [ -n "$PREV_TAG" ]; then
-            # --invert-grep drops "Update package manifests for vX.Y.Z". That commit is
-            # created by the PREVIOUS release's own workflow, so it always lands after
-            # that release's tag and would otherwise be reported under this one.
+            # --invert-grep drops "Update package manifests for vX.Y.Z", which the previous
+            # release's workflow creates after its own tag.
             RELEASE_NOTES=$(git log ${PREV_TAG}..${GITHUB_REF} --pretty=format:"- %s" \
               --invert-grep --grep="^Update package manifests")
             if [ -z "$RELEASE_NOTES" ]; then
@@ -263,7 +284,6 @@ jobs:
             RELEASE_NOTES="Initial release"
           fi
 
-          # Add download instructions
           cat >> release-notes.md << EOF
           ## Installation
 
@@ -279,7 +299,7 @@ jobs:
           irm https://raw.githubusercontent.com/chornge/kmpli/main/install.ps1 | iex
           \`\`\`
 
-          The installer will set up the launcher script. The appropriate binary for your platform will be automatically downloaded on first run.
+          The installer sets up a launcher that downloads the binary for your platform on first run and checks it against \`SHA256SUMS\` before running it. Run \`kmpli --update\` later to move to a newer release.
 
           ### Package Managers
 
@@ -295,7 +315,7 @@ jobs:
 
           ### Manual Download
 
-          Download the appropriate binary for your platform:
+          Download the binary for your platform:
           - **macOS (Apple Silicon)**: \`kmpli-macos-arm64\`
           - **macOS (Intel)**: \`kmpli-macos-x64\`
           - **Linux (x64)**: \`kmpli-linux-x64\`
@@ -303,32 +323,36 @@ jobs:
           - **Windows (x64)**: \`kmpli-windows-x64.exe\`
           - **Source**: \`kmpli-source.zip\`
 
-          Make it executable and move to your PATH.
+          Make it executable and move it to your PATH.
+
+          ### Verifying a download
+
+          Every asset is listed in \`SHA256SUMS\` and has a signed build provenance attestation:
+          \`\`\`bash
+          shasum -a 256 -c SHA256SUMS --ignore-missing
+          gh attestation verify kmpli-macos-arm64 --repo chornge/kmpli
+          \`\`\`
 
           ## Changes
 
           $RELEASE_NOTES
           EOF
 
-          echo "RELEASE_NOTES<<EOF" >> $GITHUB_ENV
-          cat release-notes.md >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
-
       - name: Create Release
-        uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ github.ref }}
-          name: ${{ env.RELEASE_NAME }}
-          body: ${{ env.RELEASE_NOTES }}
-          files: |
-            release/kmpli-macos-x64
-            release/kmpli-macos-arm64
-            release/kmpli-linux-x64
-            release/kmpli-linux-arm64
-            release/kmpli-windows-x64.exe
-            release/kmpli-source.zip
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_NAME" \
+            --verify-tag \
+            --title "$RELEASE_NAME" \
+            --notes-file release-notes.md \
+            release/kmpli-macos-x64 \
+            release/kmpli-macos-arm64 \
+            release/kmpli-linux-x64 \
+            release/kmpli-linux-arm64 \
+            release/kmpli-windows-x64.exe \
+            release/kmpli-source.zip \
+            release/SHA256SUMS
 
       - name: Update Homebrew Formula
         run: |
@@ -430,12 +454,8 @@ jobs:
           # Merge immediately with admin bypass (required checks don't run for manifest-only PRs)
           gh pr merge "$PR_URL" --admin --squash --delete-branch
 
-  # Published after the release exists, and deliberately last. A registry problem must not stop
-  # the binaries shipping, because the installer script, Homebrew and Scoop all consume those
-  # and none of them touch this image.
-  #
-  # Built from the release binaries rather than from source, so this job compiles nothing. The
-  # arm64 layers still run under emulation, but only apt-get and a chmod execute there.
+  # Published after the release exists, and deliberately last: a registry problem must not stop
+  # the binaries shipping, since the installer, Homebrew and Scoop never touch this image.
   publish-image:
     name: Publish Container Image
     needs: create-release
@@ -444,13 +464,15 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release-binaries
 
@@ -461,29 +483,26 @@ jobs:
           cp release-binaries/kmpli-linux-x64/kmpli.kexe kmpli-linux-x64
           cp release-binaries/kmpli-linux-arm64/kmpli.kexe kmpli-linux-arm64
 
-      # The tag is the single source of the version here, the same as everywhere else in this
-      # workflow. verify-version has already refused anything that is not a tag.
       - name: Resolve image tags
         id: image
-        run: |
-          set -eu
-          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to ghcr.io
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
-        uses: docker/build-push-action@v6
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -495,9 +514,14 @@ jobs:
             ghcr.io/${{ github.repository }}:${{ steps.image.outputs.version }}
             ghcr.io/${{ github.repository }}:latest
 
-      # The Dockerfile runs `kmpli --version` at build time, so a broken binary fails the build
-      # above. This checks the published manifest instead: that both architectures are actually
-      # in it, which a single-arch push would silently not be.
+      - name: Attest Image Provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      # A single-architecture push would succeed silently, so check the published manifest.
       - name: Verify the pushed manifest covers both architectures
         run: |
           set -eux
