@@ -16,6 +16,7 @@ class KmpliTest {
         val cache = mutableMapOf<String, ByteArray>()
         var cacheLocation: String? = "/home/me/.kmpli/cache"
         var hasGit = true
+        val responses = mutableMapOf<String, String>()
         var failure: Exception? = null
 
         override fun printLine(message: String) {
@@ -29,7 +30,7 @@ class KmpliTest {
         override suspend fun download(url: String): ByteArray {
             httpCalls += url
             failure?.let { throw it }
-            return "fake-zip-data".encodeToByteArray()
+            return (responses[url] ?: "fake-zip-data").encodeToByteArray()
         }
 
         override fun install(archive: ByteArray, plan: InstallPlan): String {
@@ -434,6 +435,43 @@ class KmpliTest {
     fun theDefaultPackageIdIsTheSameInTemplateAndPlatformModes() {
         run("--name=My-App_Test")
         assertTrue(io.httpCalls.single().contains("id=org.cmp.myapptest"), io.httpCalls.single())
+    }
+
+    // --- updates ----------------------------------------------------------------------
+
+    private val latestRelease = "https://api.github.com/repos/chornge/kmpli/releases/latest"
+
+    @Test
+    fun update_explainsHowToInstallANewerRelease() {
+        io.responses[latestRelease] = """{"tag_name": "v99.0.0", "name": "v99.0.0"}"""
+        assertEquals(Kmpli.EXIT_OK, run("--update"))
+        val text = io.printed.joinToString("\n")
+        assertTrue(text.contains("kmpli v99.0.0 is available; this is $KMPLI_VERSION"), text)
+        assertTrue(text.contains("brew upgrade kmpli") && text.contains("scoop update kmpli"), text)
+    }
+
+    @Test
+    fun update_saysSoWhenAlreadyCurrent() {
+        io.responses[latestRelease] = """{"tag_name": "$KMPLI_VERSION"}"""
+        assertEquals(Kmpli.EXIT_OK, run("--update"))
+        assertEquals(listOf("kmpli $KMPLI_VERSION is up to date."), io.printed)
+    }
+
+    @Test
+    fun update_failsOnAnUnreadableResponse() {
+        io.responses[latestRelease] = "<html>rate limited</html>"
+        assertEquals(Kmpli.EXIT_FAILED, run("--update"))
+    }
+
+    @Test
+    fun update_standsAlone() = assertUsageError("--update", "--name=Foo", expected = "--update cannot be combined with --name")
+
+    @Test
+    fun versionsCompareNumerically() {
+        assertEquals(listOf(1, 10, 0), versionParts("v1.10.0"))
+        assertEquals(null, versionParts("1.10.0"))
+        assertTrue(compareVersions(listOf(1, 10, 0), listOf(1, 9, 9)) > 0)
+        assertEquals(0, compareVersions(listOf(1, 8, 0), listOf(1, 8, 0)))
     }
 
     // --- url building -----------------------------------------------------------------

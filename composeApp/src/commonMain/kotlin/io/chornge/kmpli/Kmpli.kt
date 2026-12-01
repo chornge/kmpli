@@ -6,6 +6,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class Kmpli(
     private val io: Platform = Platform(),
@@ -23,6 +25,7 @@ class Kmpli(
             Command.Help -> printHelp()
             Command.Version -> io.printLine("kmpli $KMPLI_VERSION")
             Command.Prefetch -> prefetch()
+            Command.Update -> checkForUpdate()
             is Command.Generate -> generate(command.request)
         }
     }
@@ -96,8 +99,10 @@ class Kmpli(
         return cached.takeIf { verified }
     }
 
-    private suspend fun downloadArchive(template: Template): ByteArray =
-        io.download(template.source.url).also { verify(template, it) }
+    private suspend fun downloadArchive(template: Template): ByteArray {
+        io.printLine("Downloading ${template.source.url}")
+        return io.download(template.source.url).also { verify(template, it) }
+    }
 
     private suspend fun prefetch() {
         val location = io.cacheLocation()
@@ -132,7 +137,23 @@ class Kmpli(
         val tests = if (source.includeTests) ", including tests" else ""
         io.printLine("Generating ${request.name} for $targets with ${source.buildSystem.label}$tests")
         val url = buildUrl(request.name, request.packageId, source.platforms, source.includeTests, source.buildSystem)
+        io.printLine("Downloading $url")
         return io.download(url) to Rewrite()
+    }
+
+    private suspend fun checkForUpdate() {
+        val body = io.download(LATEST_RELEASE).decodeToString()
+        val latest = runCatching { Json.parseToJsonElement(body).jsonObject["tag_name"]?.jsonPrimitive?.content }
+            .getOrNull()
+            ?.takeIf { versionParts(it) != null }
+            ?: generationFailed("Could not read the latest release from $LATEST_RELEASE")
+        val installed = versionParts(KMPLI_VERSION)
+        val newest = versionParts(latest)
+        when {
+            installed == null || newest == null -> generationFailed("Cannot compare $KMPLI_VERSION with $latest")
+            compareVersions(newest, installed) <= 0 -> io.printLine("kmpli $KMPLI_VERSION is up to date.")
+            else -> UPDATE_INSTRUCTIONS.trimIndent().replace("{latest}", latest).lines().forEach(io::printLine)
+        }
     }
 
     fun buildUrl(
@@ -166,6 +187,24 @@ class Kmpli(
     }
 }
 
+private const val LATEST_RELEASE = "https://api.github.com/repos/chornge/kmpli/releases/latest"
+
+private val UPDATE_INSTRUCTIONS = """
+    kmpli {latest} is available; this is $KMPLI_VERSION.
+    Update it with whichever tool installed it:
+      Homebrew:        brew upgrade kmpli
+      Scoop:           scoop update kmpli
+      Docker:          docker pull ghcr.io/chornge/kmpli
+      Install script:  rerun it, as described at https://github.com/chornge/kmpli#updating
+    Release notes: https://github.com/chornge/kmpli/releases/tag/{latest}
+"""
+
+internal fun versionParts(version: String): List<Int>? =
+    Regex("""v(\d+)\.(\d+)\.(\d+)""").matchEntire(version)?.groupValues?.drop(1)?.map { it.toInt() }
+
+internal fun compareVersions(a: List<Int>, b: List<Int>): Int =
+    a.zip(b).map { (x, y) -> x.compareTo(y) }.firstOrNull { it != 0 } ?: 0
+
 private val HELP = """
     Usage: kmpli [options]
            kmpli                (no options: interactive wizard)
@@ -186,6 +225,7 @@ private val HELP = """
       --git                Initialize a git repository and commit the generated project
       --offline            Use only the template cache, never the network (--template only)
       --prefetch           Download every pinned template into the cache, then exit
+      --update             Check for a newer release and say how to install it
       --help, -h           Show this help
       --version, -v        Show the installed version
 

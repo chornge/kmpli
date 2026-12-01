@@ -4,6 +4,7 @@ sealed interface Command {
     data object Help : Command
     data object Version : Command
     data object Prefetch : Command
+    data object Update : Command
     data class Generate(val request: ProjectRequest) : Command
 }
 
@@ -21,6 +22,7 @@ internal val OPTIONS = listOf(
     Option("--offline", takesValue = false),
     Option("--git", takesValue = false),
     Option("--prefetch", takesValue = false),
+    Option("--update", takesValue = false),
     Option("--help", takesValue = false, alias = "-h"),
     Option("--version", takesValue = false, alias = "-v")
 )
@@ -36,12 +38,15 @@ fun parseCommandLine(args: Array<String>): Command {
     return when {
         "--version" in options -> Command.Version
         "--help" in options -> Command.Help
-        "--prefetch" in options -> {
-            (options.keys - "--prefetch").firstOrNull()?.let { invalidInput("--prefetch cannot be combined with $it") }
-            Command.Prefetch
-        }
+        "--prefetch" in options -> standalone(options, "--prefetch", Command.Prefetch)
+        "--update" in options -> standalone(options, "--update", Command.Update)
         else -> Command.Generate(toRequest(options))
     }
+}
+
+private fun standalone(options: Map<String, String?>, flag: String, command: Command): Command {
+    (options.keys - flag).firstOrNull()?.let { invalidInput("$flag cannot be combined with $it") }
+    return command
 }
 
 internal fun parseOptions(args: Array<String>): Map<String, String?> {

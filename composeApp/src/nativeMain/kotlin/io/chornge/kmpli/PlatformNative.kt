@@ -3,6 +3,7 @@ package io.chornge.kmpli
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.curl.Curl
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.UserAgent
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
@@ -30,7 +31,6 @@ internal class NativePlatform(
     private val client by lazy { NetClient() }
 
     override suspend fun download(url: String): ByteArray {
-        printLine("Downloading $url")
         val response = client.get(url)
         if (!response.status.isSuccess()) {
             val body = runCatching { response.bodyAsText() }.getOrNull()
@@ -110,6 +110,10 @@ actual fun NetClient(): HttpClient {
         }
         install(HttpTimeout) {
             requestTimeoutMillis = REQUEST_TIMEOUT_MILLIS
+        }
+        // api.github.com refuses requests that carry no User-Agent.
+        install(UserAgent) {
+            agent = "kmpli/$KMPLI_VERSION"
         }
         expectSuccess = false
     }
