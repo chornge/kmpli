@@ -19,10 +19,22 @@ A single native binary: no IDE, no browser, no JVM.
 project, and it works well for a person clicking through it once. kmpli covers what a web form
 cannot:
 
-- **Scripting and CI.** Generate a project inside a pipeline, a Makefile, or a setup script.
-- **Reproducible scaffolding.** The same flags produce the same project every time, so a team can
-  commit the command instead of documenting a sequence of clicks.
+- **Scripting and CI.** Generate a project inside a pipeline, a Makefile, or a setup script. Errors
+  go to stderr with a distinct exit code, and nothing is written unless generation succeeds.
+- **Reproducible templates.** Every `--template` is pinned to an exact upstream commit and checked
+  against a SHA-256 before it is used, so the same command produces the same project until a new
+  kmpli release moves the pin. `--platforms` projects come from JetBrains' live wizard, so they
+  follow whatever kmp.jetbrains.com generates that day.
+- **Offline once cached.** `kmpli --prefetch` stores every pinned template, and `--offline`
+  generates from that cache without touching the network.
 - **Staying in the terminal.** An interactive wizard is also available.
+
+Cloning a template repository, or downloading its archive with curl, gets you its code as
+upstream left it: `com.jetbrains.kmpapp` everywhere, an iOS bundle ID and Compose resource package
+named after the template, and a `template-cleanup.yml` workflow that deletes your `LICENSE` and
+`.github` directory on your first push. kmpli renames all of that to your project, removes the
+template repository's own scaffolding, keeps links to upstream intact, and can commit the result
+with `--git`. See [What kmpli changes in a template](#what-kmpli-changes-in-a-template).
 
 ## Quick Start
 
@@ -32,8 +44,8 @@ Install it:
 curl -fsSL https://raw.githubusercontent.com/chornge/kmpli/main/install.sh | bash
 ```
 
-On Linux, `ca-certificates` and `unzip` need to be present; see
-[Prerequisites](#prerequisites). macOS and Windows need nothing.
+On Linux, `ca-certificates` needs to be present; see [Prerequisites](#prerequisites). macOS and
+Windows need nothing.
 
 Then run it:
 
@@ -68,22 +80,20 @@ from an x86_64 host, because Kotlin/Native publishes no linux-aarch64 host compi
 
 ### Prerequisites
 
-kmpli links curl and its TLS library statically, so neither has to be installed to run it. What
-it does need is the pieces it reaches for at runtime:
+kmpli links curl and its TLS library statically and unpacks archives itself, so none of curl,
+OpenSSL or unzip has to be installed to run it. What it does need:
 
 - **A certificate store on Linux.** `ca-certificates` provides it. Without one, every download
   fails verification, because the bundled TLS library has no trust store of its own. macOS and
   Windows read theirs from the OS and need nothing.
-- **`unzip` on macOS and Linux**, to unpack the generated project. macOS ships it and most Linux
-  installs have it, but minimal container images usually do not. Windows uses the bundled
-  `tar.exe`, or PowerShell as a fallback.
-- **`curl`, for the installer only.** The launcher script downloads the binary with it. macOS and
-  Windows 10+ ship curl already.
+- **`curl`, for the installer and launcher only.** The launcher downloads the binary with it.
+  macOS and Windows 10+ ship curl already.
+- **`git`, for `--git` only.**
 
 macOS and Windows need nothing installed. On Debian or Ubuntu:
 
 ```bash
-sudo apt-get install -y ca-certificates unzip curl
+sudo apt-get install -y ca-certificates curl
 ```
 
 ### Homebrew (macOS and Linux)
@@ -144,28 +154,66 @@ Windows:
 irm https://raw.githubusercontent.com/chornge/kmpli/main/install.ps1 | iex
 ```
 
-### From a clone
+The installer puts a small launcher script on your PATH: `/usr/local/bin/kmpli` on macOS and
+Linux (asking for `sudo` only if that directory is not writable; set `KMPLI_INSTALL_DIR` to
+install elsewhere, such as `~/.local/bin`), and `%USERPROFILE%\.kmpli` on Windows, which it adds
+to your user PATH. On first run the launcher downloads the latest release's binary for your
+platform, checks it against that release's `SHA256SUMS`, and refuses to run it if they differ.
+It keeps using that version until you run `kmpli --update`; see [Updating](#updating).
 
-Clone the repository and run the installer:
+The installer always downloads the launcher from this repository. It never copies one from the
+current directory, so running it from a clone installs the same launcher. To run a binary you
+built yourself, see [Building from Source](#building-from-source-optional).
+
+## Updating
+
+| Installed with | Update with |
+| --- | --- |
+| Install script | `kmpli --update` |
+| Homebrew | `brew upgrade kmpli` |
+| Scoop | `scoop update kmpli` |
+| Docker | `docker pull ghcr.io/chornge/kmpli` |
+
+`kmpli --update` through the launcher downloads the latest release, verifies it against its
+`SHA256SUMS`, switches to it, and removes the old binary. Once a day, when you run kmpli in a
+terminal, the launcher also checks for a newer release and prints a one-line notice to stderr if
+there is one. It never checks when stderr is not a terminal, so scripts and CI are not slowed down.
+
+- `KMPLI_VERSION=v1.8.0 kmpli ...` runs that exact release instead, downloading and verifying it
+  if needed. Useful for pinning kmpli itself in CI.
+- `KMPLI_NO_UPDATE_CHECK=1` turns the daily check off.
+
+Run without the launcher (Homebrew, Scoop, Docker or a manual download), `kmpli --update` reports
+whether a newer release exists and how to install it, since it cannot replace a binary that a
+package manager owns.
+
+Launchers installed before v1.8.0 never check for updates and keep running whichever binary they
+first downloaded. Rerun the install script once to replace yours.
+
+## Verifying downloads
+
+Every release publishes a `SHA256SUMS` file covering each binary and the source archive, and a
+signed [build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations)
+for each, recording the exact workflow run and commit that built it. The launcher checks the
+checksum automatically. To verify a manual download:
 
 ```bash
-git clone https://github.com/chornge/kmpli
+shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
-
-macOS/Linux:
 
 ```bash
-bash install.sh
+gh attestation verify kmpli-macos-arm64 --repo chornge/kmpli
 ```
 
-Windows (PowerShell):
+The container image carries an attestation too:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1
+```bash
+gh attestation verify oci://ghcr.io/chornge/kmpli:1.8.0 --repo chornge/kmpli
 ```
 
-The installer sets up a launcher that downloads the right binary for your platform on first run,
-so there is nothing to build.
+The macOS binaries are not yet signed or notarized by Apple. A binary downloaded by the launcher,
+Homebrew or curl runs normally; one downloaded through a browser is quarantined by Gatekeeper,
+which `xattr -d com.apple.quarantine kmpli-macos-arm64` clears.
 
 ## Uninstalling
 
@@ -224,9 +272,10 @@ A `Makefile` wraps the common tasks for whichever platform you are on. Run `make
 | `make clean` | Delete Gradle build outputs |
 | `make sanity` | Run clean, lint, test, then build, in that order |
 
-Then run the installer as shown above. The launcher prefers a locally built binary over downloading
-one, but it looks for that binary at a path relative to the current directory, so you only get the
-local build when you run `kmpli` from the root of this repository.
+Run the binary you built directly, for example
+`composeApp/build/bin/macosArm64/releaseExecutable/kmpli.kexe --help`, or copy it onto your PATH
+with `make install`. The launcher never runs a local build: it only runs release binaries that
+match their published checksums.
 
 ## Usage
 
@@ -238,11 +287,14 @@ Run `kmpli` with no arguments:
 kmpli
 ```
 
-It walks through template or platform choice, project name and package ID, whether to include
-sample tests, and a summary to confirm before anything is written.
+It walks through template or platform choice, project name and package ID, then for platform
+projects whether to include sample tests and which build system to use, and finally a summary to
+confirm before anything is written. Every answer is checked as you give it, against the same rules
+as the command line, so a name that is invalid or already taken is asked for again rather than
+failing at the end.
 
 Arrow keys work on terminals that support them; everywhere else it falls back to numbered
-choices.
+choices, where a mistyped number is asked for again and `q` quits.
 
 ### Command-Line Mode
 
@@ -255,43 +307,65 @@ kmpli --name="MyApp" --pid="com.acme.myapp"
 ### Usage Options
 
 ```
-  --name TEXT       Project name. Optional, defaults to "CMPProject".
-                    1 to 50 characters of Latin letters, digits, spaces,
-                    underscores and hyphens, starting with a letter or digit.
-  --pid TEXT        Package ID. Optional, defaults to "org.cmp.<name>" using the
-                    name lowercased with everything but letters and digits
-                    removed (or "project" if that result is empty or begins
-                    with a digit).
-                    Must be dot-separated lowercase segments of letters, digits
-                    and '_', each starting with a letter, at most 100 chars.
-  --template TEXT   Multiplatform template
-                    shared-ui -> Shared UI App (Compose)
-                    native-ui -> Native UI App (Compose + SwiftUI)
-                    library -> Bare-bones Multiplatform Library
-                    shared-ui-toolchain -> Shared UI App (Kotlin Toolchain)
-                    native-ui-toolchain -> Native UI App (Kotlin Toolchain)
-  --platforms TEXT  Target platform(s). Optional, defaults to
-                    "android(compose),ios(compose)". Comma-separated, each entry
-                    written as NAME or NAME(UI):
-                      android   compose (default)
-                      ios       compose (default), swiftui
-                      desktop   compose (default)
-                      web       compose (default), react
-                      server    always uses the ktor engine; any UI is ignored
-  --build-system    Build system for --platforms generation.
-                    gradle (default) or kotlin for the Kotlin Toolchain.
-                    Ignored with --template, since each template id already
-                    names its build system.
-  --include-tests   Include sample tests (optional)
-  --help, -h        Show this help message
-  --version, -v     Show the installed kmpli version
+Usage: kmpli [options]
+       kmpli                (no options: interactive wizard)
+
+Options:
+  --name TEXT          Project name: Latin letters, digits, spaces, '_' and '-', starting
+                       with a letter (1-50 chars). Default: CMPProject
+  --pid TEXT           Package ID with at least two segments, e.g. com.example.app
+                       (max 100 chars). Default: org.cmp.<name>
+  --template ID        Start from a template: shared-ui, native-ui, library, shared-ui-toolchain, native-ui-toolchain
+  --platforms LIST     Comma-separated targets, each NAME or NAME(UI):
+                       android, ios(compose|swiftui), desktop, web(compose|react), server
+                       Default: android(compose),ios(compose)
+  --build-system ID    gradle (default) or kotlin, for --platforms only
+  --include-tests      Include sample tests, for --platforms only
+  --output DIR         Directory to create the project in. Default: the current directory
+  --force              Replace an existing project directory of the same name
+  --git                Initialize a git repository and commit the generated project
+  --offline            Use only the template cache, never the network (--template only)
+  --prefetch           Download every pinned template into the cache, then exit
+  --update             Check for a newer release and say how to install it
+  --help, -h           Show this help
+  --version, -v        Show the installed version
+
+Exit codes: 0 success, 1 generation failed, 2 invalid command line.
 ```
 
-Values may be given as either `--flag=value` or `--flag value`. Flag names must match exactly, so a
-typo such as `--nameXYZ=Foo` is reported rather than silently accepted.
+The templates:
 
-**Exit codes:** `0` on success, `1` on invalid input or a failed generation. Worth relying on when
-calling kmpli from a script or CI job.
+| Id | What it is |
+| --- | --- |
+| `shared-ui` | Shared UI App (Compose) |
+| `native-ui` | Native UI App (Compose + SwiftUI) |
+| `library` | Bare-bones Multiplatform Library |
+| `shared-ui-toolchain` | Shared UI App, configured with the Kotlin Toolchain |
+| `native-ui-toolchain` | Native UI App, configured with the Kotlin Toolchain |
+
+Values may be given as either `--flag=value` or `--flag value`. Options are matched exactly, and the
+command line is checked in full before anything is downloaded. An unknown or misspelled option, a
+stray argument, an option given twice, a value that breaks the rules above, or options that cannot
+be combined (`--template` with `--platforms`, `--include-tests` or `--build-system`, and
+`--offline` without `--template`) are all reported, with a suggestion for a likely typo, and
+nothing is generated.
+
+Names and package IDs follow the same rules as kmp.jetbrains.com: a name starts with a Latin
+letter, and a package ID has at least two segments, none of them a Java keyword. kmpli also
+rejects Kotlin keywords such as `fun` or `object`, which the generator accepts but which would
+produce a package that does not compile.
+
+**Output and exit codes.** Progress goes to stdout and every error to stderr. The exit code is
+worth relying on in a script or CI job:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The project was created, or `--help`, `--version`, `--prefetch` or `--update` succeeded |
+| `1` | Generation failed: the target exists, a download or server error, a checksum mismatch, a template missing from the offline cache, or a failed `git` step. Nothing was created |
+| `2` | The command line was invalid. Nothing was downloaded or created |
+
+When kmp.jetbrains.com rejects a request, its own explanation is shown rather than a bare HTTP
+status.
 
 Every platform, with SwiftUI for iOS and React for web, including sample tests:
 
@@ -326,6 +400,66 @@ kmpli --name="MyApp" --pid="com.acme.myapp" --template="shared-ui-toolchain"
 ```bash
 kmpli --name="MyApp" --pid="com.acme.myapp" --template="native-ui-toolchain"
 ```
+
+Into another directory, as a git repository with one commit:
+
+```bash
+kmpli --name="MyApp" --pid="com.acme.myapp" --template="shared-ui" --output="$HOME/projects" --git
+```
+
+### Where the project goes
+
+kmpli creates `<output>/<name>`, where `--output` defaults to the current directory and is created
+if it does not exist. It downloads and unpacks the archive into a hidden staging directory inside
+that output directory, rewrites the project and runs `git` there, and only then renames the result
+into place. A run that fails or is interrupted therefore never leaves a half-written project, and
+the staging directory is removed on failure too. Nothing outside the staging directory is read or
+changed, and symbolic links are never followed or created.
+
+If `<output>/<name>` already exists, kmpli stops before downloading anything. `--force` replaces
+it instead, deleting the old directory once the new project is ready. The final line of output is
+the absolute path of the new project.
+
+### What kmpli changes in a template
+
+Templates are written for their own repositories, so kmpli renames them to your project:
+
+- the package ID, everywhere it appears, and the source directories that mirror it
+- `rootProject.name`, with spaces removed as kmp.jetbrains.com does, and the Compose Multiplatform
+  resource package derived from it
+- the Android `namespace` and `applicationId`, and the library template's Maven `group`
+- the iOS bundle ID in `Config.xcconfig`, reduced to the letters, digits, `-` and `.` that Apple
+  allows, and the app's display name on every platform
+
+Links back to the upstream repositories are left alone, because the apps fetch their sample data
+from them. kmpli also removes what belongs to the template repository rather than your project:
+`.github` in the app templates (its `template-cleanup.yml` deletes `LICENSE` and `.github` on the
+first push to any repository with a different name, and its other workflows only run in Kotlin's
+own repository), `list.json`, and the template's own README, replaced by the short one the template
+provides for this purpose. The license file is kept.
+
+Projects from `--platforms` are left as kmp.jetbrains.com generated them, except for the iOS
+bundle ID, which the generator copies straight from the package ID, underscores included.
+
+### Offline use
+
+Template archives are cached under `~/.kmpli/cache` (`%USERPROFILE%\.kmpli\cache` on Windows),
+named after the commit they were pinned to, and checked against their SHA-256 every time they are
+used. Any `--template` run fills the cache, and a cached template is never downloaded again.
+
+```bash
+kmpli --prefetch
+```
+
+downloads all of them at once. After that, `--offline` refuses the network entirely:
+
+```bash
+kmpli --name="MyApp" --pid="com.acme.myapp" --template="library" --offline
+```
+
+If a template was never cached, `--offline` fails and says so. Set `KMPLI_CACHE_DIR` to keep the
+cache somewhere else, such as a CI cache directory. `--platforms` cannot work offline, because
+kmp.jetbrains.com generates those projects on request.
 
 ## Troubleshooting
 
@@ -448,9 +582,8 @@ kmpli --name="MyApp" --pid="com.acme.myapp" --platforms="android,ios"
 
 Three packages, each for one reason. `gcompat` provides the loader and the glibc shim, `libgcc`
 provides `libgcc_s.so.1`, and `ca-certificates` provides the trust store kmpli verifies against.
-Nothing else is needed: zlib and a BusyBox `unzip` are already in the base image. Verified on
-`alpine:latest` for both `--template` and `--platforms` generation, on x86_64 and aarch64 alike,
-and covered by CI on every push.
+Nothing else is needed: zlib is already in the base image. Verified on `alpine:latest` on x86_64
+and aarch64 alike, and covered by CI on every pull request.
 
 One version note. Binaries up to v1.6.1 do not run on aarch64 musl at all: musl's loader
 rejects them with `Not a valid dynamic program`. Later builds link far less, needing nothing
@@ -470,7 +603,7 @@ Or run kmpli in a glibc container yourself, writing the project into the current
 ```sh
 docker run --rm -v "$PWD:/out" -w /out debian:stable-slim sh -c '
   set -e
-  apt-get update -qq && apt-get install -y -qq curl ca-certificates unzip >/dev/null
+  apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
   curl -fsSL https://raw.githubusercontent.com/chornge/kmpli/main/kmpli -o /usr/local/bin/kmpli
   chmod +x /usr/local/bin/kmpli
   kmpli --name="MyApp" --pid="com.acme.myapp" --platforms="android,ios"
@@ -482,11 +615,10 @@ The final `chown` matters. Everything inside the container runs as root, so with
 generated project would be owned by root on your host. The `$(id -u)` and `$(id -g)` expand on
 your machine, not inside the container.
 
-Three other details are easy to get wrong. `unzip` has to be in the install list, because kmpli
-shells out to it. The launcher is fetched directly rather than piped through `install.sh`,
-because that script installs with `sudo`, which slim images do not ship. And `set -e` is what
-makes a failure visible at all: without it the trailing `chown` succeeds regardless, so the
-container exits 0 having generated nothing.
+Two other details are easy to get wrong. The launcher is fetched directly rather than piped
+through `install.sh`, because that script may need `sudo`, which slim images do not ship. And
+`set -e` is what makes a failure visible at all: without it the trailing `chown` succeeds
+regardless, so the container exits 0 having generated nothing.
 
 On aarch64, add `libssh-4` to the install list if you are running v1.6.1 or earlier, for the
 reason given in the `libssh.so.4` section above.
@@ -494,7 +626,10 @@ reason given in the `libssh.so.4` section above.
 ### Other Issues
 
 - **Binary not found**: Make sure you've run the installer and restarted your terminal
-- **Permission denied**: On Unix systems, ensure the binary is executable: `chmod +x ~/.kmpli/bin/kmpli-*`
+- **Permission denied**: On Unix systems, ensure the binary is executable: `chmod +x ~/.kmpli/bin/*/kmpli-*`
+- **Checksum mismatch from the launcher**: the download did not match the release's `SHA256SUMS`,
+  so it was discarded. Retry; if it persists, a proxy may be rewriting downloads, and the release
+  page lists the expected checksums
 - **Command not found**: Check that the install directory is in your PATH
 
 ## License

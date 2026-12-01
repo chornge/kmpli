@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Runs a built kmpli binary end to end: the command-line contract, template generation and the
+# checks on its output, --output, --force, --git and the offline cache. With --platforms it also
+# generates from kmp.jetbrains.com, which costs two requests to a third-party service.
+#
+#   scripts/smoke-test.sh BINARY [--platforms]
+set -euo pipefail
+
+bin="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+platforms=${2:-}
+scripts="$(cd "$(dirname "$0")" && pwd)"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+
+export KMPLI_CACHE_DIR="$work/cache"
+export GIT_AUTHOR_NAME=kmpli GIT_AUTHOR_EMAIL=kmpli@example.invalid
+export GIT_COMMITTER_NAME=kmpli GIT_COMMITTER_EMAIL=kmpli@example.invalid
+
+fail() {
+  echo "::error::$*" >&2
+  exit 1
+}
+
+# expect CODE COMMAND...: runs COMMAND, keeping its stdout and stderr, and checks its exit code.
+expect() {
+  local want=$1 got
+  shift
+  set +e
+  "$@" >stdout.txt 2>stderr.txt
+  got=$?
+  set -e
+  if [ "$got" != "$want" ]; then
+    cat stdout.txt stderr.txt >&2
+    fail "'$*' exited with $got, expected $want"
+  fi
+}
+
+"$bin" --version
+expect 0 "$bin" --help
+grep -q -- "--output" stdout.txt || fail "--help does not document --output"
+
+# Usage errors exit 2, explain themselves on stderr, and print nothing to stdout.
+expect 2 "$bin" --bogus
+grep -q "Unknown option: --bogus" stderr.txt || fail "an unknown option was not reported"
+[ ! -s stdout.txt ] || fail "a usage error printed to stdout"
+expect 2 "$bin" --template=library --platforms=android
+expect 2 "$bin" --template=library --include-tests
+expect 2 "$bin" --name=Smoke --pid=single
+expect 2 "$bin" --name=Smoke --pid=org.class.app
+[ "$(ls -A | grep -cvE '^std(out|err)\.txt$')" = 0 ] || fail "a usage error created files: $(ls -A)"
+
+"$bin" --name="Smoke Test" --pid=org.smoke.test_app --template=library --output=out --git
+"$scripts/check-generated.sh" "out/Smoke Test"
+[ "$(git -C "out/Smoke Test" rev-list --count HEAD)" = 1 ] || fail "--git did not make exactly one commit"
+[ -z "$(git -C "out/Smoke Test" status --porcelain)" ] || fail "--git left files uncommitted"
+
+expect 1 "$bin" --name="Smoke Test" --pid=org.smoke.test_app --template=library --output=out
+grep -q "already exists" stderr.txt || fail "an existing project was not refused"
+
+# Served from the cache the first run filled, so this needs no network.
+"$bin" --name="Smoke Test" --pid=org.smoke.test_app --template=library --output=out --force --offline
+"$scripts/check-generated.sh" "out/Smoke Test"
+[ "$(ls -A out)" = "Smoke Test" ] || fail "something besides the project was left in out: $(ls -A out)"
+
+expect 1 "$bin" --name=Offline --pid=org.smoke.offline --template=shared-ui --offline
+grep -q "kmpli --prefetch" stderr.txt || fail "an offline cache miss did not point at --prefetch"
+
+if [ "$platforms" = "--platforms" ]; then
+  # ios(swiftui) and server take different paths through the generator spec.
+  "$bin" --name="Smoke Platforms" --pid=org.smoke.platforms --platforms="android,ios(swiftui),server" --include-tests
+  "$scripts/check-generated.sh" "Smoke Platforms"
+
+  "$bin" --name=SmokeToolchain --pid=org.smoke.toolchain --platforms="android,ios" --build-system=kotlin
+  [ -n "$(find SmokeToolchain -name module.yaml -o -name project.yaml)" ] \
+    || fail "no declarative build files, so --build-system=kotlin fell back to Gradle"
+fi
+
+echo "smoke test passed"

@@ -1,252 +1,158 @@
 package io.chornge.kmpli
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
-class Kmpli(private val io: Platform = Platform()) {
+class Kmpli(
+    private val io: Platform = Platform(),
+    private val templates: List<Template> = Template.all
+) {
 
     companion object {
-        // Valid project name: Latin letters, digits, spaces, underscores, hyphens (1-50 chars)
-        private val PROJECT_NAME_REGEX = Regex("^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,49}$")
-        // Valid package ID: each segment starts with lowercase letter, contains lowercase letters, digits, or underscores
-        private val PACKAGE_ID_REGEX = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")
-        // Package ID length limit (reasonable max for Java packages)
-        internal const val MAX_PACKAGE_ID_LENGTH = 100
-        private const val DEFAULT_PROJECT_NAME = "CMPProject"
-
-        // Flags that take a value, either as --flag=value or --flag value
-        private val VALUE_FLAGS =
-            setOf("--name", "--pid", "--template", "--platforms", "--build-system")
-
-        // Serial values of com.jetbrains.kmp.wizard.api.BuildSystem, matching the wizard
-        // exactly so the flag cannot drift from the API it feeds.
-        private const val DEFAULT_BUILD_SYSTEM = "gradle"
-        private val VALID_BUILD_SYSTEMS = setOf(DEFAULT_BUILD_SYSTEM, "kotlin")
-        // Valid platforms
-        private val VALID_PLATFORMS = setOf("android", "ios", "desktop", "web", "server")
-        // Valid UI frameworks per platform
-        private val VALID_UI = mapOf(
-            "android" to setOf("compose"),
-            "ios" to setOf("compose", "swiftui"),
-            "desktop" to setOf("compose"),
-            "web" to setOf("compose", "react")
-        )
+        const val EXIT_OK = 0
+        const val EXIT_FAILED = 1
+        const val EXIT_USAGE = 2
     }
 
-    private fun validateProjectName(name: String): String {
-        if (!PROJECT_NAME_REGEX.matches(name)) {
-            invalidInput(
-                "Invalid project name: '$name'. Use 1-50 characters of Latin letters, digits, " +
-                    "spaces, '_' and '-', starting with a letter or digit"
-            )
+    fun run(args: Array<String>): Int = execute {
+        when (val command = parseCommandLine(args)) {
+            Command.Help -> printHelp()
+            Command.Version -> io.printLine("kmpli $KMPLI_VERSION")
+            Command.Prefetch -> prefetch()
+            Command.Update -> checkForUpdate()
+            is Command.Generate -> generate(command.request)
         }
-        return name
     }
 
-    private fun validatePackageId(pid: String): String {
-        if (pid.length > MAX_PACKAGE_ID_LENGTH) {
-            invalidInput("Package ID too long: ${pid.length} chars (max: $MAX_PACKAGE_ID_LENGTH)")
-        }
-        if (!PACKAGE_ID_REGEX.matches(pid)) {
-            invalidInput(
-                "Invalid package ID: '$pid'. Use dot-separated lowercase segments of letters, " +
-                    "digits and '_', each starting with a letter (e.g. org.example.app)"
-            )
-        }
-        return pid
-    }
+    fun create(request: ProjectRequest): Int = execute { generate(request) }
 
-    fun parse(args: Array<String>) = runBlocking {
-        val options = parseArgs(args)
-        val template = options.template
-
-        when {
-            options.version -> io.printLine("kmpli $KMPLI_VERSION")
-            options.help == true -> printHelp()
-            template != null -> generateFromTemplate(template, options)
-            else -> generateFromPlatforms(options)
+    @Suppress("TooGenericExceptionCaught")
+    private fun execute(block: suspend () -> Unit): Int = runBlocking {
+        try {
+            block()
+            EXIT_OK
+        } catch (e: InvalidInputException) {
+            io.printError("Error: ${e.message}")
+            io.printError("Run 'kmpli --help' for usage.")
+            EXIT_USAGE
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            io.printError("Error: ${e.message ?: e::class.simpleName}")
+            tlsHint(e.message).forEach(io::printError)
+            EXIT_FAILED
         }
     }
 
     private fun printHelp() {
-        io.printLine(
-            "Usage: kmpli --name=\"MyApp\" --pid=\"com.acme.myapp\" [--platforms=\"TARGETS\"] [--include-tests]"
-        )
-        io.printLine("")
-        io.printLine("Options:")
-        io.printLine("  --name           Project name: letters, digits, spaces, '_' and '-'")
-        io.printLine("                   (1-50 chars, must start with a letter or digit)")
-        io.printLine("  --pid            Package identifier, e.g. org.example.app (max 100 chars)")
-        io.printLine("  --platforms      Comma-separated list of targets")
-        io.printLine("  --template       Predefined project template")
-        io.printLine("  --build-system   gradle (default) or kotlin for the Kotlin Toolchain")
-        io.printLine("  --include-tests  Include sample tests")
-        io.printLine("  --help, -h       Show this help message")
-        io.printLine("  --version, -v    Show the installed kmpli version")
-        io.printLine("")
-        io.printLine("Platforms: android, ios, desktop, web, server")
-        io.printLine("UI options: compose (default), swiftui (ios), react (web)")
-        io.printLine("Templates: shared-ui, native-ui, library, shared-ui-toolchain, native-ui-toolchain")
+        HELP.trimIndent().lines().forEach(io::printLine)
     }
 
-    /**
-     * Validate the build system, which the generator accepts as a `build_system` spec field.
-     * Returns the default when the flag was not given.
-     */
-    internal fun validateBuildSystem(value: String?): String {
-        val resolved = value?.takeIf { it.isNotBlank() } ?: return DEFAULT_BUILD_SYSTEM
-        val normalized = resolved.lowercase()
-        if (normalized !in VALID_BUILD_SYSTEMS) {
-            invalidInput(
-                "Invalid build system: '$resolved'. " +
-                    "Valid options: ${VALID_BUILD_SYSTEMS.joinToString(", ")}"
+    private suspend fun generate(request: ProjectRequest) {
+        if (!request.force) {
+            io.existingTarget(request.outputDir, request.name)?.let { existing ->
+                generationFailed(
+                    "$existing already exists. Use --force to replace it, or --output to generate elsewhere."
+                )
+            }
+        }
+        if (request.git && !io.gitAvailable()) generationFailed("--git needs git on your PATH")
+        val (archive, rewrite) = when (val source = request.source) {
+            is ProjectSource.FromTemplate -> downloadTemplate(request, source.template)
+            is ProjectSource.FromPlatforms -> downloadFromGenerator(request, source)
+        }
+        val plan = InstallPlan(request.outputDir, request.name, request.force, rewrite, request.git)
+        val path = io.install(archive, plan)
+        io.printLine("Created $path")
+        if (request.git) io.printLine("Initialized a git repository with the generated files as its first commit")
+    }
+
+    private suspend fun downloadTemplate(request: ProjectRequest, template: Template): Pair<ByteArray, Rewrite> {
+        io.printLine("Generating ${request.name} from template ${template.id} (${template.description})")
+        io.printLine("Source: ${template.source.label}")
+        val archive = cachedArchive(template) ?: if (request.offline) {
+            generationFailed(
+                "Template ${template.id} is not in the offline cache (${io.cacheLocation() ?: "unavailable"}). " +
+                    "Run 'kmpli --prefetch' while online first."
+            )
+        } else {
+            downloadArchive(template).also { io.writeCache(cacheKey(template), it) }
+        }
+        return archive to templateRewrite(template, ProjectIdentity(request.name, request.packageId))
+    }
+
+    private fun cacheKey(template: Template) = "${template.source.commit}.zip"
+
+    private fun cachedArchive(template: Template): ByteArray? {
+        val cached = io.readCache(cacheKey(template))
+        val verified = cached != null && Sha256.hex(cached) == template.source.sha256
+        when {
+            verified -> io.printLine("Using the cached archive, verified against SHA-256 ${template.source.sha256}")
+            cached != null -> io.printError("Ignoring a cached ${template.id} archive that does not match its pin")
+        }
+        return cached.takeIf { verified }
+    }
+
+    private suspend fun downloadArchive(template: Template): ByteArray {
+        io.printLine("Downloading ${template.source.url}")
+        return io.download(template.source.url).also { verify(template, it) }
+    }
+
+    private suspend fun prefetch() {
+        val location = io.cacheLocation()
+            ?: generationFailed("There is nowhere to cache templates: set KMPLI_CACHE_DIR or HOME")
+        for (template in templates) {
+            io.printLine("${template.id}: ${template.source.label}")
+            if (cachedArchive(template) == null && !io.writeCache(cacheKey(template), downloadArchive(template))) {
+                generationFailed("Could not write to the template cache at $location")
+            }
+        }
+        io.printLine("All ${templates.size} templates are cached in $location, ready for --offline.")
+    }
+
+    private fun verify(template: Template, archive: ByteArray) {
+        val actual = Sha256.hex(archive)
+        if (actual != template.source.sha256) {
+            generationFailed(
+                "The ${template.id} archive does not match its pinned SHA-256, so it was not used.\n" +
+                    "  expected ${template.source.sha256}\n  received $actual"
             )
         }
-        return normalized
+        io.printLine("Verified SHA-256 $actual")
     }
 
-    /** A project name and package ID after defaults have been applied and both validated. */
-    internal data class ResolvedProject(val name: String, val packageId: String)
-
-    /**
-     * Apply defaults to the project name and package ID, then validate both.
-     *
-     * This was previously duplicated verbatim in the template and platform branches, which is
-     * how "Inconsistent default package ID generation between template and platform modes"
-     * (fixed in 1.3.0) was able to happen in the first place.
-     */
-    internal fun resolveProject(options: CliOptions): ResolvedProject {
-        val name = options.name ?: DEFAULT_PROJECT_NAME
-        val packageId = options.pid ?: defaultPackageId(name)
-        return ResolvedProject(validateProjectName(name), validatePackageId(packageId))
-    }
-
-    /**
-     * Derive "org.cmp.<name>" from the project name, lowercased with everything but letters and
-     * digits removed. Package segments must start with a letter, so an empty or digit-leading
-     * result falls back to "project".
-     */
-    private fun defaultPackageId(name: String): String {
-        val safeName = name.lowercase().replace(Regex("[^a-z0-9]+"), "")
-        val segment = if (safeName.isEmpty() || safeName[0].isDigit()) "project" else safeName
-        return "org.cmp.$segment"
-    }
-
-    private suspend fun generateFromTemplate(templateName: String, options: CliOptions) {
-        val project = resolveProject(options)
-
-        val selectedTemplate = Template.fromId(templateName)
-            ?: invalidInput("Invalid template name: $templateName\nAvailable: ${Template.availableTemplates()}")
-
-        io.printLine("Generating template: ${selectedTemplate.id} -> ${selectedTemplate.description}")
-
-        val zipBytes = io.httpGetBytes(selectedTemplate.url)
-        val extractedDir = io.extractZip(zipBytes, project.name)
-        io.replacePlaceholders(extractedDir, project.name, project.packageId, selectedTemplate.oldPackageId)
-
-        io.printLine("Project generation complete!")
-    }
-
-    private suspend fun generateFromPlatforms(options: CliOptions) {
-        // Parsed before resolveProject so that a bad --platforms value is still reported ahead
-        // of a bad --name, matching the behaviour this replaced.
-        val parsedPlatforms = parsePlatforms(options.platforms)
-        val buildSystem = validateBuildSystem(options.buildSystem)
-        val project = resolveProject(options)
-
-        val url = buildUrl(project.name, project.packageId, parsedPlatforms, options.includeTests, buildSystem)
-
-        io.printLine("Generating project for platform(s):")
-        parsedPlatforms.forEach { io.printLine("\u2022 ${it.name}${it.ui?.let { " ($it)" } ?: ""}") }
-        if (options.includeTests) io.printLine("\u2022 including tests")
-
-        val zipBytes = io.httpGetBytes(url)
-        val extractedDir = io.extractZip(zipBytes, project.name)
-        io.replacePlaceholders(extractedDir, project.name, project.packageId, "org.example.project")
-
-        io.printLine("Project generation complete!")
-    }
-
-    internal fun parseArgs(args: Array<String>): CliOptions {
-        val options = CliOptions()
-        var i = 0
-        while (i < args.size) {
-            val arg = args[i]
-            // Flags are matched exactly, so a typo like --nameXYZ is reported rather than
-            // silently accepted as --name.
-            val flag = arg.substringBefore("=")
-            val inlineValue = if (arg.contains("=")) arg.substringAfter("=") else null
-            // A value may instead follow as the next argument. Only consume it when it cannot
-            // itself be a flag, so "--name --help" still honours --help. No valid name, package
-            // id, template or platform list starts with "-".
-            val nextValue = args.getOrNull(i + 1)?.takeUnless { it.startsWith("-") }
-            // Advance past a separately supplied value so it is not re-read as a stray argument.
-            val consumed = if (flag in VALUE_FLAGS && inlineValue == null && nextValue != null) 2 else 1
-            val value = inlineValue ?: nextValue ?: ""
-
-            when (flag) {
-                "--name" -> options.name = value
-                "--pid" -> options.pid = value
-                "--template" -> options.template = value
-                "--platforms" -> options.platforms = value
-                "--build-system" -> options.buildSystem = value
-                "--include-tests" -> options.includeTests = true
-                "--help", "-h" -> options.help = true
-                "--version", "-v" -> options.version = true
-                else -> io.printLine("Unknown argument: $arg")
-            }
-            i += consumed
+    private suspend fun downloadFromGenerator(
+        request: ProjectRequest,
+        source: ProjectSource.FromPlatforms
+    ): Pair<ByteArray, Rewrite> {
+        val targets = source.platforms.joinToString(", ") { platform ->
+            platform.ui?.let { "${platform.name} ($it)" } ?: platform.name
         }
-        return options
+        val tests = if (source.includeTests) ", including tests" else ""
+        io.printLine("Generating ${request.name} for $targets with ${source.buildSystem.label}$tests")
+        val url = buildUrl(request.name, request.packageId, source.platforms, source.includeTests, source.buildSystem)
+        io.printLine("Downloading $url")
+        return io.download(url) to Rewrite()
     }
 
-    data class CliOptions(
-        var name: String? = null,
-        var pid: String? = null,
-        var template: String? = null,
-        var platforms: String? = null,
-        var includeTests: Boolean = false,
-        var buildSystem: String? = null,
-        var help: Boolean? = null,
-        var version: Boolean = false
-    )
-
-    data class PlatformConfig(val name: String, val ui: String? = null)
-
-    fun parsePlatforms(input: String?): List<PlatformConfig> {
-        val raw = input?.takeIf { it.isNotBlank() } ?: "android(compose),ios(compose)"
-        return raw.split(",").map { part ->
-            val entry = part.trim()
-            // matchEntire, not find: the whole entry must be consumed, so trailing junk and an
-            // unbalanced parenthesis are rejected instead of silently dropped (which previously
-            // turned "ios(swiftui" into ios with the default UI). \s* keeps benign spacing such
-            // as "ios (swiftui)" working. Group 1 is the name, group 3 the UI.
-            val match = Regex("""(\w+)\s*(\(\s*([^)\s]+)\s*\))?""").matchEntire(entry)
-            // An unmatchable entry is reported with the offending text quoted, so an empty
-            // one (from a stray comma) reads as a missing entry rather than a blank message.
-            val name = match?.groupValues?.get(1)?.lowercase() ?: invalidInput(
-                if (entry.isEmpty()) {
-                    "Empty platform entry in '$raw'. Expected a comma-separated list, " +
-                        "e.g. \"android,ios(swiftui)\"."
-                } else {
-                    "Invalid platform entry: '$entry'. Expected NAME or NAME(UI), " +
-                        "e.g. \"android\" or \"ios(swiftui)\"."
-                }
-            )
-            val ui = match.groupValues[3].ifBlank { "compose" }.lowercase()
-
-            // Validate platform name
-            if (name !in VALID_PLATFORMS) {
-                invalidInput("Invalid platform: '$name'. Valid platforms: ${VALID_PLATFORMS.joinToString(", ")}")
-            }
-
-            // Validate UI framework for platform
-            val validUiForPlatform = VALID_UI[name]
-            if (validUiForPlatform != null && ui !in validUiForPlatform) {
-                invalidInput("Invalid UI '$ui' for platform '$name'. Valid options: ${validUiForPlatform.joinToString(", ")}")
-            }
-
-            PlatformConfig(name, ui)
+    private suspend fun checkForUpdate() {
+        val body = io.download(LATEST_RELEASE).decodeToString()
+        val latest = runCatching { Json.parseToJsonElement(body).jsonObject["tag_name"]?.jsonPrimitive?.content }
+            .getOrNull()
+            ?.takeIf { versionParts(it) != null }
+            ?: generationFailed("Could not read the latest release from $LATEST_RELEASE")
+        val installed = versionParts(KMPLI_VERSION)
+        val newest = versionParts(latest)
+        when {
+            installed == null || newest == null -> generationFailed("Cannot compare $KMPLI_VERSION with $latest")
+            compareVersions(newest, installed) <= 0 -> io.printLine("kmpli $KMPLI_VERSION is up to date.")
+            else -> UPDATE_INSTRUCTIONS.trimIndent().replace("{latest}", latest).lines().forEach(io::printLine)
         }
     }
 
@@ -255,18 +161,14 @@ class Kmpli(private val io: Platform = Platform()) {
         id: String,
         platforms: List<PlatformConfig>,
         tests: Boolean,
-        buildSystem: String = DEFAULT_BUILD_SYSTEM
+        buildSystem: BuildSystem = BuildSystem.GRADLE
     ): String {
         val targets = buildJsonObject {
             platforms.forEach {
-                when (it.name) {
-                    "android", "ios", "desktop", "web" -> put(it.name, buildJsonObject {
-                        put("ui", JsonArray(listOf(JsonPrimitive(it.ui ?: "compose"))))
-                    })
-
-                    "server" -> put("server", buildJsonObject {
-                        put("engine", JsonArray(listOf(JsonPrimitive("ktor"))))
-                    })
+                if (it.name == "server") {
+                    put("server", buildJsonObject { put("engine", JsonArray(listOf(JsonPrimitive("ktor")))) })
+                } else {
+                    put(it.name, buildJsonObject { put("ui", JsonArray(listOf(JsonPrimitive(it.ui ?: "compose")))) })
                 }
             }
         }
@@ -275,12 +177,57 @@ class Kmpli(private val io: Platform = Platform()) {
             put("template_id", JsonPrimitive("kmt"))
             put("targets", targets)
             if (tests) put("include_tests", JsonPrimitive(true))
-            // Omitted when it is the default, exactly as the wizard's serializer does, so URLs
-            // generated for Gradle projects stay byte-identical to before this flag existed.
-            if (buildSystem != DEFAULT_BUILD_SYSTEM) put("build_system", JsonPrimitive(buildSystem))
+            // Omitted at the default, as the web wizard does, so Gradle URLs keep their established shape.
+            if (buildSystem != BuildSystem.GRADLE) put("build_system", JsonPrimitive(buildSystem.id))
         }
 
         val encodedSpec = io.urlEncode(Json.encodeToString(spec))
-        return "https://kmp.jetbrains.com/generateKmtProject?name=${io.urlEncode(name)}&id=${io.urlEncode(id)}&spec=$encodedSpec"
+        return "https://kmp.jetbrains.com/generateKmtProject" +
+            "?name=${io.urlEncode(name)}&id=${io.urlEncode(id)}&spec=$encodedSpec"
     }
 }
+
+private const val LATEST_RELEASE = "https://api.github.com/repos/chornge/kmpli/releases/latest"
+
+private val UPDATE_INSTRUCTIONS = """
+    kmpli {latest} is available; this is $KMPLI_VERSION.
+    Update it with whichever tool installed it:
+      Homebrew:        brew upgrade kmpli
+      Scoop:           scoop update kmpli
+      Docker:          docker pull ghcr.io/chornge/kmpli
+      Install script:  rerun it, as described at https://github.com/chornge/kmpli#updating
+    Release notes: https://github.com/chornge/kmpli/releases/tag/{latest}
+"""
+
+internal fun versionParts(version: String): List<Int>? =
+    Regex("""v(\d+)\.(\d+)\.(\d+)""").matchEntire(version)?.groupValues?.drop(1)?.map { it.toInt() }
+
+internal fun compareVersions(a: List<Int>, b: List<Int>): Int =
+    a.zip(b).map { (x, y) -> x.compareTo(y) }.firstOrNull { it != 0 } ?: 0
+
+private val HELP = """
+    Usage: kmpli [options]
+           kmpli                (no options: interactive wizard)
+
+    Options:
+      --name TEXT          Project name: Latin letters, digits, spaces, '_' and '-', starting
+                           with a letter (1-${ProjectRules.MAX_NAME_LENGTH} chars). Default: ${ProjectRules.DEFAULT_NAME}
+      --pid TEXT           Package ID with at least two segments, e.g. com.example.app
+                           (max ${ProjectRules.MAX_PACKAGE_ID_LENGTH} chars). Default: org.cmp.<name>
+      --template ID        Start from a template: ${Template.availableTemplates()}
+      --platforms LIST     Comma-separated targets, each NAME or NAME(UI):
+                           android, ios(compose|swiftui), desktop, web(compose|react), server
+                           Default: ${ProjectRules.DEFAULT_PLATFORMS}
+      --build-system ID    gradle (default) or kotlin, for --platforms only
+      --include-tests      Include sample tests, for --platforms only
+      --output DIR         Directory to create the project in. Default: the current directory
+      --force              Replace an existing project directory of the same name
+      --git                Initialize a git repository and commit the generated project
+      --offline            Use only the template cache, never the network (--template only)
+      --prefetch           Download every pinned template into the cache, then exit
+      --update             Check for a newer release and say how to install it
+      --help, -h           Show this help
+      --version, -v        Show the installed version
+
+    Exit codes: 0 success, 1 generation failed, 2 invalid command line.
+"""

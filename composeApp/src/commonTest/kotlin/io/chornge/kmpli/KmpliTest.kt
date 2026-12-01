@@ -1,31 +1,57 @@
 package io.chornge.kmpli
 
-import kotlin.test.*
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class KmpliTest {
     class MockPlatformIO : Platform {
         val printed = mutableListOf<String>()
+        val errors = mutableListOf<String>()
         val httpCalls = mutableListOf<String>()
-        val extractedDirs = mutableListOf<String>()
-        val replacedPlaceholders = mutableListOf<Triple<String, String, String>>()
+        val installs = mutableListOf<InstallPlan>()
+        val existing = mutableSetOf<String>()
+        val cache = mutableMapOf<String, ByteArray>()
+        var cacheLocation: String? = "/home/me/.kmpli/cache"
+        var hasGit = true
+        val responses = mutableMapOf<String, String>()
+        var failure: Exception? = null
 
         override fun printLine(message: String) {
             printed += message
         }
 
-        override suspend fun httpGetBytes(url: String): ByteArray {
+        override fun printError(message: String) {
+            errors += message
+        }
+
+        override suspend fun download(url: String): ByteArray {
             httpCalls += url
-            return "fake-zip-data".encodeToByteArray()
+            failure?.let { throw it }
+            return (responses[url] ?: "fake-zip-data").encodeToByteArray()
         }
 
-        override fun extractZip(zipBytes: ByteArray, projectName: String): String {
-            extractedDirs += projectName
-            return "/mock/path/$projectName"
+        override fun install(archive: ByteArray, plan: InstallPlan): String {
+            installs += plan
+            return "/abs/${plan.outputDir}/${plan.directoryName}"
         }
 
-        override fun replacePlaceholders(dirPath: String, name: String, pid: String, oldPid: String) {
-            replacedPlaceholders += Triple(dirPath, name, pid)
+        override fun existingTarget(outputDir: String, directoryName: String): String? =
+            "$outputDir/$directoryName".takeIf { it in existing }
+
+        override fun gitAvailable(): Boolean = hasGit
+
+        override fun readCache(key: String): ByteArray? = cache[key]
+
+        override fun writeCache(key: String, bytes: ByteArray): Boolean {
+            if (cacheLocation == null) return false
+            cache[key] = bytes
+            return true
         }
+
+        override fun cacheLocation(): String? = cacheLocation
 
         override fun urlEncode(value: String): String = value.replace(" ", "%20")
     }
@@ -39,596 +65,455 @@ class KmpliTest {
         cli = Kmpli(io)
     }
 
-    @Test
-    fun testParseArgs_helpFlag() {
-        val args = arrayOf("--help")
-        cli.parse(args)
-        assertTrue(io.printed.any { it.contains("Usage:") })
-    }
+    private fun run(vararg args: String): Int = cli.run(arrayOf(*args))
 
-    @Test
-    fun testParseArgs_versionFlag() {
-        cli.parse(arrayOf("--version"))
-        assertTrue(io.printed.any { it.contains(KMPLI_VERSION) })
-    }
+    private val fakeArchive = "fake-zip-data".encodeToByteArray()
 
-    @Test
-    fun testParseArgs_versionShortFlag() {
-        cli.parse(arrayOf("-v"))
-        assertTrue(io.printed.any { it.contains(KMPLI_VERSION) })
-    }
+    private val fakeTemplate = Template(
+        id = "fake",
+        description = "Fake",
+        source = Pin("Kotlin/fake", "main", "0123456789abcdef0123456789abcdef01234567", Sha256.hex(fakeArchive)),
+        upstream = Upstream(packageId = "com.jetbrains.kmpapp", rootProjectName = "KMP-App-Template")
+    )
 
-    @Test
-    fun testParseArgs_versionTakesPrecedenceOverHelp() {
-        cli.parse(arrayOf("--help", "--version"))
-        assertTrue(io.printed.any { it.contains(KMPLI_VERSION) })
-        assertTrue(io.printed.none { it.contains("Usage:") })
-    }
+    private val cacheKey = "${fakeTemplate.source.commit}.zip"
 
-    // org.Example.app is a valid Java package name but is rejected here, so the message
-    // must describe the lowercase rule instead of appealing to Java's.
-    @Test
-    fun testPackageId_errorDescribesTheLowercaseRule() {
-        val message = assertFailsWith<InvalidInputException> {
-            cli.parse(arrayOf("--name=Foo", "--pid=org.Example.app"))
-        }.message!!
-        assertTrue(message.contains("lowercase"), message)
-        assertFalse(message.contains("Java"), message)
-    }
-
-    // A leading hyphen is rejected by the regex, so the message must say why rather than
-    // listing '-' among the allowed characters and leaving the user guessing.
-    @Test
-    fun testProjectName_errorExplainsTheLeadingCharacterRule() {
-        val message = assertFailsWith<InvalidInputException> {
-            cli.parse(arrayOf("--name=-foo", "--pid=org.test"))
-        }.message!!
-        assertTrue(message.contains("starting with a letter or digit"), message)
-    }
-
-    @Test
-    fun testHelp_documentsThePackageIdLengthLimit() {
-        cli.parse(arrayOf("--help"))
-        val pidLine = io.printed.first { it.trimStart().startsWith("--pid") }
-        assertTrue(pidLine.contains("${Kmpli.MAX_PACKAGE_ID_LENGTH}"), pidLine)
-    }
-
-    // The regex permits spaces in a project name, so the help must not imply otherwise.
-    @Test
-    fun testHelp_documentsThatProjectNamesMayContainSpaces() {
-        cli.parse(arrayOf("--help"))
-        val nameLine = io.printed.first { it.trimStart().startsWith("--name") }
-        assertTrue(nameLine.contains("spaces"), nameLine)
-    }
-
-    // --- project resolution -----------------------------------------------------------
-    // Defaulting and validation used to be duplicated verbatim in the template and platform
-    // branches, which is how "Inconsistent default package ID generation between template and
-    // platform modes" (fixed in 1.3.0) was possible. Both paths now share one function.
-
-    private fun resolve(name: String? = null, pid: String? = null) =
-        cli.resolveProject(Kmpli.CliOptions(name = name, pid = pid))
-
-    @Test
-    fun testResolveProject_appliesTheDefaultName() {
-        assertEquals("CMPProject", resolve().name)
-        assertEquals("org.cmp.cmpproject", resolve().packageId)
-    }
-
-    @Test
-    fun testResolveProject_derivesPackageIdByStrippingNonAlphanumerics() {
-        assertEquals("org.cmp.myapptest", resolve(name = "My-App_Test").packageId)
-        assertEquals("org.cmp.myapptest", resolve(name = "My App Test").packageId)
-    }
-
-    @Test
-    fun testResolveProject_fallsBackWhenTheNameStartsWithADigit() {
-        // Package segments must start with a letter, so "1app" cannot be used.
-        assertEquals("org.cmp.project", resolve(name = "1App").packageId)
-    }
-
-    @Test
-    fun testResolveProject_fallsBackWhenTheNameSanitizesToNothing() {
-        // Reachable only for a name that then fails validation, since a valid name must start
-        // with a letter or digit and therefore always leaves at least one character.
-        assertFailsWith<InvalidInputException> { resolve(name = "---") }
-    }
-
-    @Test
-    fun testResolveProject_prefersAnExplicitPackageId() {
-        assertEquals("org.explicit.id", resolve(name = "Foo", pid = "org.explicit.id").packageId)
-    }
-
-    @Test
-    fun testResolveProject_validatesAnExplicitPackageId() {
-        assertFailsWith<InvalidInputException> { resolve(name = "Foo", pid = "org.Bad.Id") }
-    }
-
-    /** The regression the shared function exists to prevent. */
-    @Test
-    fun testDefaultPackageId_isIdenticalInTemplateAndPlatformModes() {
-        val templateIo = MockPlatformIO()
-        Kmpli(templateIo).parse(arrayOf("--name=My-App_Test", "--template=library"))
-
-        val platformIo = MockPlatformIO()
-        Kmpli(platformIo).parse(arrayOf("--name=My-App_Test"))
-
-        assertEquals(
-            templateIo.replacedPlaceholders.single().third,
-            platformIo.replacedPlaceholders.single().third,
-            "template and platform modes must derive the same default package ID"
+    private fun templateRequest(force: Boolean = false, outputDir: String = ".", offline: Boolean = false) =
+        ProjectRequest(
+            name = "Foo",
+            packageId = "org.foo.app",
+            source = ProjectSource.FromTemplate(fakeTemplate),
+            outputDir = outputDir,
+            force = force,
+            offline = offline
         )
-        assertEquals("org.cmp.myapptest", templateIo.replacedPlaceholders.single().third)
+
+    private fun request(vararg args: String): ProjectRequest =
+        (parseCommandLine(arrayOf(*args)) as Command.Generate).request
+
+    private fun assertUsageError(vararg args: String, expected: String) {
+        val code = run(*args)
+        assertEquals(Kmpli.EXIT_USAGE, code, "exit code for ${args.toList()}")
+        assertTrue(io.errors.any { it.contains(expected) }, "stderr should mention '$expected': ${io.errors}")
+        assertTrue(io.printed.isEmpty(), "nothing belongs on stdout for a usage error: ${io.printed}")
+        assertTrue(io.httpCalls.isEmpty(), "nothing may be downloaded for a usage error")
     }
 
-    // --- input validation contract ---------------------------------------------------
-    // Every user-input failure must surface as InvalidInputException, never as a violated
-    // internal invariant. If a new validation path is added with `error(...)` instead of
-    // `invalidInput(...)`, this fails.
+    // --- help and version ---------------------------------------------------------------
+
     @Test
-    fun testEveryValidationFailureUsesTheUserInputType() {
+    fun help_goesToStdoutAndExitsZero() {
+        assertEquals(Kmpli.EXIT_OK, run("--help"))
+        assertTrue(io.printed.any { it.startsWith("Usage:") })
+        assertTrue(io.errors.isEmpty())
+    }
+
+    @Test
+    fun version_printsTheBuildVersion() {
+        assertEquals(Kmpli.EXIT_OK, run("-v"))
+        assertEquals(listOf("kmpli $KMPLI_VERSION"), io.printed)
+    }
+
+    @Test
+    fun version_takesPrecedenceOverHelp() {
+        run("--help", "--version")
+        assertTrue(io.printed.single().contains(KMPLI_VERSION))
+    }
+
+    @Test
+    fun help_documentsEveryOption() {
+        run("--help")
+        val text = io.printed.joinToString("\n")
+        for (option in OPTIONS) assertTrue(text.contains(option.name), "help omits ${option.name}")
+        assertTrue(text.contains("${ProjectRules.MAX_PACKAGE_ID_LENGTH}"), "help should state the package ID limit")
+        assertTrue(text.contains("spaces"), "help should say names may contain spaces")
+    }
+
+    @Test
+    fun help_documentsTheExitCodes() {
+        run("--help")
+        val text = io.printed.joinToString("\n")
+        assertTrue(text.contains("1 generation failed") && text.contains("2 invalid command line"), text)
+    }
+
+    // --- strict argument contract -------------------------------------------------------
+
+    @Test
+    fun unknownOption_isAUsageError() = assertUsageError("--bogus", expected = "Unknown option: --bogus")
+
+    @Test
+    fun aTypoIsReportedWithASuggestion() {
+        assertUsageError("--nmae=Foo", expected = "Did you mean --name?")
+    }
+
+    @Test
+    fun anOptionWithAnExtraSuffixIsNotAcceptedAsTheOption() {
+        assertUsageError("--nameXYZ=Foo", expected = "Unknown option: --nameXYZ")
+    }
+
+    @Test
+    fun aStrayArgumentIsAUsageError() = assertUsageError("MyApp", expected = "Unexpected argument: 'MyApp'")
+
+    @Test
+    fun anOptionGivenTwiceIsAUsageError() {
+        assertUsageError("--name=A", "--name=B", expected = "--name was given more than once")
+    }
+
+    @Test
+    fun aMissingValueIsAUsageError() {
+        assertUsageError("--name", expected = "--name needs a value")
+        setup()
+        assertUsageError("--name=", "--pid=org.example.app", expected = "--name needs a value")
+        setup()
+        assertUsageError("--name", "--version", expected = "--name needs a value")
+    }
+
+    @Test
+    fun aSwitchGivenAValueIsAUsageError() {
+        assertUsageError("--include-tests=yes", expected = "--include-tests does not take a value")
+    }
+
+    @Test
+    fun templateWithPlatformsIsAConflict() {
+        assertUsageError("--template=library", "--platforms=android", expected = "cannot be combined with --platforms")
+    }
+
+    @Test
+    fun templateWithIncludeTestsIsAConflict() {
+        assertUsageError("--template=library", "--include-tests", expected = "cannot be combined with --include-tests")
+    }
+
+    @Test
+    fun templateWithBuildSystemIsAConflict() {
+        assertUsageError("--template=library", "--build-system=kotlin", expected = "cannot be combined with --build-system")
+    }
+
+    @Test
+    fun everyInvalidValueIsAUsageError() {
         val badInputs = listOf(
-            "invalid project name" to arrayOf("--name=!!!", "--pid=org.test"),
-            "uppercase package segment" to arrayOf("--name=Foo", "--pid=org.Example.app"),
-            "package id too long" to arrayOf("--name=Foo", "--pid=org." + "a".repeat(120)),
-            "unknown template" to arrayOf("--name=Foo", "--pid=org.test", "--template=nope"),
-            "unknown platform" to arrayOf("--name=Foo", "--pid=org.test", "--platforms=bogus"),
-            "empty platform entry" to arrayOf("--name=Foo", "--pid=org.test", "--platforms=a,,b"),
-            "malformed platform entry" to arrayOf("--name=Foo", "--pid=org.test", "--platforms=ios(x"),
-            "wrong ui for platform" to arrayOf("--name=Foo", "--pid=org.test", "--platforms=android(swiftui)")
+            arrayOf("--name=!!!"),
+            arrayOf("--name=1App"),
+            arrayOf("--name=Foo", "--pid=org.Example.app"),
+            arrayOf("--name=Foo", "--pid=app"),
+            arrayOf("--name=Foo", "--pid=org.class.app"),
+            arrayOf("--name=Foo", "--pid=org." + "a".repeat(120)),
+            arrayOf("--name=Foo", "--template=nope"),
+            arrayOf("--name=Foo", "--platforms=bogus"),
+            arrayOf("--name=Foo", "--platforms=a,,b"),
+            arrayOf("--name=Foo", "--platforms=ios(x"),
+            arrayOf("--name=Foo", "--platforms=android(swiftui)"),
+            arrayOf("--name=Foo", "--platforms=android,android"),
+            arrayOf("--name=Foo", "--build-system=maven")
         )
-
-        for ((label, args) in badInputs) {
-            assertFailsWith<InvalidInputException>(label) { cli.parse(args) }
+        for (args in badInputs) {
+            setup()
+            assertEquals(Kmpli.EXIT_USAGE, run(*args), "exit code for ${args.toList()}")
+            assertTrue(io.httpCalls.isEmpty(), "no download for ${args.toList()}")
         }
     }
 
-    // --- version contract -----------------------------------------------------------
-    // KMPLI_VERSION is generated from appVersion in gradle/libs.versions.toml, and
-    // release.yml refuses to publish a tag that disagrees with it. Checking the shape
-    // here fails on a PR instead of only at tag time.
     @Test
-    fun testVersion_isSemverWithVPrefix() {
-        assertTrue(
-            Regex("""^v\d+\.\d+\.\d+$""").matches(KMPLI_VERSION),
-            "appVersion must look like v1.2.3 but was '$KMPLI_VERSION'"
+    fun valuesMayFollowAsSeparateArguments() {
+        val parsed = request("--name", "Foo", "--pid", "org.foo.app", "--template", "library", "--output", "out", "--force")
+        assertEquals(
+            ProjectRequest("Foo", "org.foo.app", ProjectSource.FromTemplate(Template.Library), "out", force = true),
+            parsed
         )
     }
 
-    // --- argument parsing -----------------------------------------------------------
+    // --- failures ---------------------------------------------------------------------
+
     @Test
-    fun testParseArgs_separateValueIsNotReportedAsUnknown() {
-        cli.parse(arrayOf("--name", "Foo", "--help"))
-        assertTrue(io.printed.none { it.contains("Unknown argument") }, io.printed.toString())
-        assertTrue(io.printed.any { it.contains("Usage:") })
+    fun aServerErrorIsReportedOnceWithItsBody() {
+        io.failure = HttpStatusException(
+            describeHttpFailure(
+                "https://kmp.jetbrains.com/generateKmtProject?x",
+                400,
+                "400 Bad Request: io.ktor.server.plugins.BadRequestException: Project name must not be empty"
+            )
+        )
+
+        assertEquals(Kmpli.EXIT_FAILED, run("--name=Foo"))
+        val reported = io.errors.filter { it.contains("HTTP 400") }
+        assertEquals(1, reported.size, io.errors.toString())
+        assertEquals("Error: kmp.jetbrains.com returned HTTP 400: Project name must not be empty", reported.single())
     }
 
     @Test
-    fun testParseArgs_separateAndInlineValuesAgree() {
-        val inline = cli.parseArgs(arrayOf("--name=Foo", "--pid=org.foo"))
-        val separate = cli.parseArgs(arrayOf("--name", "Foo", "--pid", "org.foo"))
-        assertEquals(inline.name, separate.name)
-        assertEquals(inline.pid, separate.pid)
+    fun aTlsFailureAddsTroubleshootingAdvice() {
+        io.failure = IllegalStateException("SSL peer certificate or SSH remote key was not OK")
+        assertEquals(Kmpli.EXIT_FAILED, run("--name=Foo"))
+        assertTrue(io.errors.any { it.contains("ca-certificates") }, io.errors.toString())
     }
 
     @Test
-    fun testParseArgs_rejectsFlagWithExtraSuffix() {
-        cli.parse(arrayOf("--nameXYZ=Foo", "--help"))
-        assertTrue(io.printed.any { it.contains("Unknown argument: --nameXYZ=Foo") }, io.printed.toString())
+    fun httpFailureDescriptions_dropTheExceptionNoise() {
+        assertEquals(
+            "kmp.jetbrains.com returned HTTP 400: 'class' cannot be part of project ID as it is Java keyword",
+            describeHttpFailure(
+                "https://kmp.jetbrains.com/generateKmtProject",
+                400,
+                "400 Bad Request: io.ktor.server.plugins.BadRequestException: " +
+                    "'class' cannot be part of project ID as it is Java keyword"
+            )
+        )
     }
 
     @Test
-    fun testParseArgs_valueFlagDoesNotSwallowAFollowingFlag() {
-        val options = cli.parseArgs(arrayOf("--name", "--version"))
-        assertEquals("", options.name)
-        assertTrue(options.version)
+    fun httpFailureDescriptions_omitHtmlAndEmptyBodies() {
+        assertEquals("codeload.github.com returned HTTP 404", describeHttpFailure("https://codeload.github.com/x", 404, "<html>no</html>"))
+        assertEquals("codeload.github.com returned HTTP 502", describeHttpFailure("https://codeload.github.com/x", 502, ""))
+        assertEquals("codeload.github.com returned HTTP 503", describeHttpFailure("https://codeload.github.com/x", 503, null))
     }
 
-    // --- template lookup ------------------------------------------------------------
-    // Users type template names by hand, and fromId matches case-insensitively.
-    @Test
-    fun testTemplateFromId_isCaseInsensitive() {
-        assertEquals("shared-ui", Template.fromId("SHARED-UI")?.id)
-        assertEquals("native-ui-toolchain", Template.fromId("Native-UI-Toolchain")?.id)
-    }
+    // --- generation -------------------------------------------------------------------
 
     @Test
-    fun testTemplateFromId_returnsNullForUnknown() {
-        assertNull(Template.fromId("nope"))
-        assertNull(Template.fromId(""))
-    }
-
-    @Test
-    fun testAvailableTemplates_listsEveryId() {
-        val listed = Template.availableTemplates()
-        for (id in listOf("shared-ui", "native-ui", "library", "shared-ui-toolchain", "native-ui-toolchain")) {
-            assertTrue(listed.contains(id), "availableTemplates() omitted '$id': $listed")
-        }
-    }
-
-    // --- platform parsing -----------------------------------------------------------
-    @Test
-    fun testParsePlatforms_toleratesWhitespaceAroundEntries() {
-        val parsed = cli.parsePlatforms(" android , ios ")
-        assertEquals(listOf("android", "ios"), parsed.map { it.name })
+    fun templateGeneration_downloadsThePinnedCommitAndInstallsIt() {
+        assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest()))
+        assertEquals(listOf(fakeTemplate.source.url), io.httpCalls)
+        val plan = io.installs.single()
+        assertEquals(".", plan.outputDir)
+        assertEquals("Foo", plan.directoryName)
+        assertFalse(plan.force)
     }
 
     @Test
-    fun testParsePlatforms_usesExplicitUiOverDefault() {
-        assertEquals("swiftui", cli.parsePlatforms("ios(swiftui)").single().ui)
-        assertEquals("react", cli.parsePlatforms("web(react)").single().ui)
+    fun templateGeneration_reportsTheCommitAndTheVerifiedHash() {
+        cli.create(templateRequest())
+        assertTrue(io.printed.any { it.contains("Kotlin/fake at commit 0123456789ab (main)") }, io.printed.toString())
+        assertTrue(io.printed.any { it == "Verified SHA-256 ${fakeTemplate.source.sha256}" }, io.printed.toString())
     }
 
     @Test
-    fun testParsePlatforms_defaultsUiToComposeWhenOmitted() {
-        assertEquals("compose", cli.parsePlatforms("ios").single().ui)
+    fun anArchiveThatDoesNotMatchItsPinIsRefused() {
+        assertEquals(Kmpli.EXIT_FAILED, run("--template=library", "--name=Foo", "--pid=org.foo.app"))
+        assertTrue(io.errors.first().contains("does not match its pinned SHA-256"), io.errors.toString())
+        assertTrue(io.installs.isEmpty(), "an unverified archive must never be installed")
     }
 
     @Test
-    fun testParsePlatforms_mixedUiAcrossPlatforms() {
-        val parsed = cli.parsePlatforms("android,ios(swiftui),web(react)")
-        assertEquals(listOf("android", "ios", "web"), parsed.map { it.name })
-        assertEquals(listOf("compose", "swiftui", "react"), parsed.map { it.ui })
+    fun templateGeneration_plansTheRewriteForTheProject() {
+        cli.create(templateRequest())
+        val rewrite = io.installs.single().rewrite
+        assertTrue(rewrite.replacements.contains("com.jetbrains.kmpapp" to "org.foo.app"), rewrite.toString())
+        assertEquals(listOf("com/jetbrains/kmpapp" to "org/foo/app"), rewrite.packageMoves)
     }
 
     @Test
-    fun testParsePlatforms_rejectsAnEmptyEntryWithAReadableMessage() {
-        val message = assertFailsWith<InvalidInputException> {
-            cli.parsePlatforms("android,,ios")
-        }.message!!
-        assertTrue(message.contains("Empty platform entry"), message)
-        // The offending input is quoted, so a stray comma never yields a dangling message.
-        assertTrue(message.contains("android,,ios"), message)
-    }
-
-    // The whole entry must be consumed, so these are errors rather than silently
-    // becoming a bare platform name with the default UI.
-    @Test
-    fun testParsePlatforms_rejectsAnUnbalancedParenthesis() {
-        val message = assertFailsWith<InvalidInputException> {
-            cli.parsePlatforms("ios(swiftui")
-        }.message!!
-        assertTrue(message.contains("'ios(swiftui'"), message)
+    fun platformGeneration_keepsTheGeneratorsOutput() {
+        run("--name=Bar", "--pid=org.bar.app", "--platforms=android")
+        assertEquals(Rewrite(), io.installs.single().rewrite)
     }
 
     @Test
-    fun testParsePlatforms_rejectsTrailingJunkAfterAValidName() {
-        assertFailsWith<InvalidInputException> { cli.parsePlatforms("android!!!") }
-        assertFailsWith<InvalidInputException> { cli.parsePlatforms("ios(swiftui))") }
+    fun gitIsPassedThroughToTheInstall() {
+        run("--name=Bar", "--pid=org.bar.app", "--git")
+        assertTrue(io.installs.single().git)
+        assertTrue(io.printed.last().contains("git repository"), io.printed.toString())
     }
 
     @Test
-    fun testParsePlatforms_rejectsEmptyParentheses() {
-        assertFailsWith<InvalidInputException> { cli.parsePlatforms("ios()") }
+    fun gitWithoutGitInstalledFailsBeforeDownloading() {
+        io.hasGit = false
+        assertEquals(Kmpli.EXIT_FAILED, run("--name=Bar", "--pid=org.bar.app", "--git"))
+        assertTrue(io.errors.first().contains("--git needs git"), io.errors.toString())
+        assertTrue(io.httpCalls.isEmpty())
+    }
+
+    // --- offline cache -----------------------------------------------------------------
+
+    @Test
+    fun aDownloadedArchiveIsCachedUnderItsCommit() {
+        cli.create(templateRequest())
+        assertTrue(io.cache.getValue(cacheKey).contentEquals(fakeArchive))
     }
 
     @Test
-    fun testParsePlatforms_toleratesSpacingAroundTheUiGroup() {
-        assertEquals("swiftui", cli.parsePlatforms("ios (swiftui)").single().ui)
-        assertEquals("swiftui", cli.parsePlatforms("ios( swiftui )").single().ui)
+    fun aVerifiedCachedArchiveIsUsedWithoutTheNetwork() {
+        io.cache[cacheKey] = fakeArchive
+        assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest()))
+        assertTrue(io.httpCalls.isEmpty(), "a cache hit needs no download")
+        assertEquals(1, io.installs.size)
     }
 
     @Test
-    fun testParsePlatforms_rejectsAMalformedEntryQuotingTheOffendingText() {
-        val message = assertFailsWith<InvalidInputException> {
-            cli.parsePlatforms("android,!!!")
-        }.message!!
-        assertTrue(message.contains("'!!!'"), message)
-        assertTrue(message.contains("NAME(UI)"), message)
-    }
-
-    // --- build system ----------------------------------------------------------------
-    // "gradle" and "kotlin" are the serial values of the wizard's BuildSystem enum, so the flag
-    // cannot drift from the API it feeds.
-
-    @Test
-    fun testBuildSystem_defaultsToGradleWhenAbsent() {
-        assertEquals("gradle", cli.validateBuildSystem(null))
-        assertEquals("gradle", cli.validateBuildSystem(""))
+    fun aCachedArchiveThatFailsVerificationIsReplaced() {
+        io.cache[cacheKey] = "tampered".encodeToByteArray()
+        assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest()))
+        assertEquals(1, io.httpCalls.size)
+        assertTrue(io.errors.any { it.contains("does not match its pin") }, io.errors.toString())
+        assertTrue(io.cache.getValue(cacheKey).contentEquals(fakeArchive))
     }
 
     @Test
-    fun testBuildSystem_acceptsBothValuesCaseInsensitively() {
-        assertEquals("kotlin", cli.validateBuildSystem("kotlin"))
-        assertEquals("kotlin", cli.validateBuildSystem("KOTLIN"))
-        assertEquals("gradle", cli.validateBuildSystem("Gradle"))
+    fun offlineGenerationUsesTheCache() {
+        io.cache[cacheKey] = fakeArchive
+        assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest(offline = true)))
+        assertTrue(io.httpCalls.isEmpty())
     }
 
     @Test
-    fun testBuildSystem_rejectsAnythingElse() {
-        val message = assertFailsWith<InvalidInputException> {
-            cli.validateBuildSystem("maven")
-        }.message!!
-        assertTrue(message.contains("'maven'"), message)
-        assertTrue(message.contains("gradle, kotlin"), message)
-    }
-
-    // The wizard omits build_system when it equals the default, so a Gradle URL must stay exactly
-    // as it was before this flag existed.
-    @Test
-    fun testBuildUrl_omitsBuildSystemForGradle() {
-        val platforms = cli.parsePlatforms("android")
-        val default = cli.buildUrl("Foo", "org.foo", platforms, false)
-        val explicit = cli.buildUrl("Foo", "org.foo", platforms, false, "gradle")
-        assertEquals(default, explicit)
-        assertFalse(default.contains("build_system"), default)
+    fun offlineGenerationFailsClearlyWhenTheTemplateWasNeverCached() {
+        assertEquals(Kmpli.EXIT_FAILED, cli.create(templateRequest(offline = true)))
+        assertTrue(io.httpCalls.isEmpty(), "--offline must never touch the network")
+        assertTrue(io.errors.first().contains("kmpli --prefetch"), io.errors.toString())
     }
 
     @Test
-    fun testBuildUrl_emitsBuildSystemForKotlin() {
-        val url = cli.buildUrl("Foo", "org.foo", cli.parsePlatforms("android"), false, "kotlin")
-        assertTrue(url.contains("build_system"), url)
-        assertTrue(url.contains("kotlin"), url)
+    fun offlineNeedsATemplate() {
+        assertUsageError("--offline", "--name=Foo", expected = "--offline needs --template")
     }
 
-    // --- url building ---------------------------------------------------------------
-    // Project names may contain spaces, so the name and package id must be encoded or
-    // the generated request is malformed.
     @Test
-    fun testBuildUrl_encodesNameAndPackageId() {
-        val url = cli.buildUrl("My Project", "org.my.project", cli.parsePlatforms("android"), false)
+    fun prefetchDownloadsOnlyWhatIsMissing() {
+        val other = Template(
+            "other", "Other", Pin("Kotlin/other", "main", "f".repeat(40), Sha256.hex(fakeArchive)),
+            fakeTemplate.upstream
+        )
+        io.cache[cacheKey] = fakeArchive
+        val prefetcher = Kmpli(io, templates = listOf(fakeTemplate, other))
+
+        assertEquals(Kmpli.EXIT_OK, prefetcher.run(arrayOf("--prefetch")))
+        assertEquals(listOf(other.source.url), io.httpCalls)
+        assertTrue(io.cache.containsKey("${"f".repeat(40)}.zip"))
+        assertTrue(io.printed.last().contains("All 2 templates are cached"), io.printed.toString())
+    }
+
+    @Test
+    fun prefetchFailsWhenNothingCanBeCached() {
+        io.cacheLocation = null
+        assertEquals(Kmpli.EXIT_FAILED, Kmpli(io, templates = listOf(fakeTemplate)).run(arrayOf("--prefetch")))
+        assertTrue(io.errors.first().contains("KMPLI_CACHE_DIR"), io.errors.toString())
+    }
+
+    @Test
+    fun prefetchStandsAlone() {
+        assertUsageError("--prefetch", "--offline", expected = "--prefetch cannot be combined with --offline")
+    }
+
+    @Test
+    fun theFinalPathIsReported() {
+        cli.create(templateRequest(outputDir = "projects"))
+        assertEquals("Created /abs/projects/Foo", io.printed.last())
+    }
+
+    @Test
+    fun anExistingTargetIsRefusedBeforeDownloading() {
+        io.existing += "./Foo"
+        assertEquals(Kmpli.EXIT_FAILED, run("--template=library", "--name=Foo", "--pid=org.foo.app"))
+        assertTrue(io.errors.first().contains("./Foo already exists"), io.errors.toString())
+        assertTrue(io.errors.first().contains("--force"), io.errors.toString())
+        assertTrue(io.httpCalls.isEmpty(), "nothing should be downloaded")
+        assertTrue(io.installs.isEmpty())
+    }
+
+    @Test
+    fun forceReplacesAnExistingTarget() {
+        io.existing += "./Foo"
+        assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest(force = true)))
+        assertTrue(io.installs.single().force)
+    }
+
+    @Test
+    fun platformGeneration_requestsTheGeneratorWithTheSpec() {
+        assertEquals(Kmpli.EXIT_OK, run("--name=Bar", "--pid=org.bar.app", "--platforms=desktop,server", "--include-tests"))
+        val url = io.httpCalls.single()
+        assertTrue(url.startsWith("https://kmp.jetbrains.com/generateKmtProject?name=Bar&id=org.bar.app&spec="), url)
+        assertTrue(url.contains("include_tests"), url)
+    }
+
+    @Test
+    fun defaultsAreAppliedWhenNameAndPackageAreOmitted() {
+        val parsed = request("--template=library")
+        assertEquals("CMPProject", parsed.name)
+        assertEquals("org.cmp.cmpproject", parsed.packageId)
+        assertEquals(".", parsed.outputDir)
+    }
+
+    @Test
+    fun theDefaultPackageIdIsTheSameInTemplateAndPlatformModes() {
+        run("--name=My-App_Test")
+        assertTrue(io.httpCalls.single().contains("id=org.cmp.myapptest"), io.httpCalls.single())
+    }
+
+    // --- updates ----------------------------------------------------------------------
+
+    private val latestRelease = "https://api.github.com/repos/chornge/kmpli/releases/latest"
+
+    @Test
+    fun update_explainsHowToInstallANewerRelease() {
+        io.responses[latestRelease] = """{"tag_name": "v99.0.0", "name": "v99.0.0"}"""
+        assertEquals(Kmpli.EXIT_OK, run("--update"))
+        val text = io.printed.joinToString("\n")
+        assertTrue(text.contains("kmpli v99.0.0 is available; this is $KMPLI_VERSION"), text)
+        assertTrue(text.contains("brew upgrade kmpli") && text.contains("scoop update kmpli"), text)
+    }
+
+    @Test
+    fun update_saysSoWhenAlreadyCurrent() {
+        io.responses[latestRelease] = """{"tag_name": "$KMPLI_VERSION"}"""
+        assertEquals(Kmpli.EXIT_OK, run("--update"))
+        assertEquals(listOf("kmpli $KMPLI_VERSION is up to date."), io.printed)
+    }
+
+    @Test
+    fun update_failsOnAnUnreadableResponse() {
+        io.responses[latestRelease] = "<html>rate limited</html>"
+        assertEquals(Kmpli.EXIT_FAILED, run("--update"))
+    }
+
+    @Test
+    fun update_standsAlone() = assertUsageError("--update", "--name=Foo", expected = "--update cannot be combined with --name")
+
+    @Test
+    fun versionsCompareNumerically() {
+        assertEquals(listOf(1, 10, 0), versionParts("v1.10.0"))
+        assertEquals(null, versionParts("1.10.0"))
+        assertTrue(compareVersions(listOf(1, 10, 0), listOf(1, 9, 9)) > 0)
+        assertEquals(0, compareVersions(listOf(1, 8, 0), listOf(1, 8, 0)))
+    }
+
+    // --- url building -----------------------------------------------------------------
+
+    @Test
+    fun buildUrl_omitsBuildSystemForGradle() {
+        val platforms = ProjectRules.parsePlatforms("android")
+        val url = cli.buildUrl("Foo", "org.foo.app", platforms, false)
+        assertEquals(url, cli.buildUrl("Foo", "org.foo.app", platforms, false, BuildSystem.GRADLE))
+        assertFalse(url.contains("build_system"), url)
+    }
+
+    @Test
+    fun buildUrl_emitsBuildSystemForKotlin() {
+        val url = cli.buildUrl("Foo", "org.foo.app", ProjectRules.parsePlatforms("android"), false, BuildSystem.KOTLIN)
+        assertTrue(url.contains("build_system") && url.contains("kotlin"), url)
+    }
+
+    @Test
+    fun buildUrl_encodesNameAndPackageId() {
+        val url = cli.buildUrl("My Project", "org.my.project", ProjectRules.parsePlatforms("android"), false)
         assertTrue(url.contains("name=My%20Project"), url)
-        assertFalse(url.contains("name=My Project"), url)
     }
 
     @Test
-    fun testBuildUrl_includesTestsFlagOnlyWhenRequested() {
-        val platforms = cli.parsePlatforms("android")
-        assertTrue(cli.buildUrl("Foo", "org.foo", platforms, true).contains("include_tests"))
-        assertFalse(cli.buildUrl("Foo", "org.foo", platforms, false).contains("include_tests"))
+    fun buildUrl_includesTestsOnlyWhenRequested() {
+        val platforms = ProjectRules.parsePlatforms("android")
+        assertTrue(cli.buildUrl("Foo", "org.foo.app", platforms, true).contains("include_tests"))
+        assertFalse(cli.buildUrl("Foo", "org.foo.app", platforms, false).contains("include_tests"))
     }
 
     @Test
-    fun testParseArgs_unknownArgument() {
-        val args = arrayOf("--unknown", "--name=Foo")
-        cli.parse(args)
-        assertTrue(io.printed.any { it.contains("Unknown argument") })
+    fun buildUrl_usesAnEngineForServerAndAUiForEverythingElse() {
+        val url = cli.buildUrl("T", "org.t.app", ProjectRules.parsePlatforms("ios(swiftui),server"), false)
+        assertTrue(url.contains("swiftui"), url)
+        assertTrue(url.contains("engine") && url.contains("ktor"), url)
     }
 
-    @Test
-    fun testTemplateGeneration_flow() {
-        val args = arrayOf("--template=shared-ui", "--name=Foo", "--pid=org.foo")
-        cli.parse(args)
-
-        assertTrue(io.printed.any { it.contains("Generating template:") })
-        assertEquals(1, io.httpCalls.size)
-        assertEquals(1, io.extractedDirs.size)
-        assertEquals(1, io.replacedPlaceholders.size)
-    }
+    // --- version contract ---------------------------------------------------------------
 
     @Test
-    fun testParsePlatforms_default() {
-        val platforms = cli.parsePlatforms(null)
-        assertEquals(2, platforms.size)
-        assertEquals("android", platforms[0].name)
-        assertEquals("ios", platforms[1].name)
-    }
-
-    @Test
-    fun testParsePlatforms_customInput() {
-        val input = "desktop(compose),server"
-        val platforms = cli.parsePlatforms(input)
-        assertEquals(2, platforms.size)
-        assertEquals("desktop", platforms[0].name)
-        assertEquals("compose", platforms[0].ui)
-        assertEquals("server", platforms[1].name)
-    }
-
-    @Test
-    fun testBuildUrl_includesTargets() {
-        val platforms = listOf(
-            Kmpli.PlatformConfig("android", "compose"),
-            Kmpli.PlatformConfig("server", null)
-        )
-
-        val url = cli.buildUrl("TestApp", "org.test", platforms, tests = true)
-        assertTrue(url.contains("TestApp"))
-        assertTrue(url.contains("org.test"))
-        assertTrue(url.contains("include_tests"))
-        assertTrue(url.contains("android"))
-        assertTrue(url.contains("server"))
-    }
-
-    @Test
-    fun testPlatformGeneration_flow() {
-        val args = arrayOf("--name=Bar", "--pid=org.bar", "--platforms=desktop,server", "--include-tests")
-        cli.parse(args)
-
-        assertTrue(io.printed.any { it.contains("Generating project for platform") })
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-        assertEquals(1, io.httpCalls.size)
-        assertEquals(1, io.extractedDirs.size)
-        assertEquals(1, io.replacedPlaceholders.size)
-    }
-
-    @Test
-    fun testProjectName_valid() {
-        cli.parse(arrayOf("--name=MyProject", "--pid=org.test"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testProjectName_valid_withSpaces() {
-        cli.parse(arrayOf("--name=My Project", "--pid=org.test"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testProjectName_valid_startsWithDigit() {
-        cli.parse(arrayOf("--name=1MyProject", "--pid=org.test"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testProjectName_valid_withHyphensUnderscores() {
-        cli.parse(arrayOf("--name=My-Project_Name", "--pid=org.test"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testProjectName_invalid_specialChars() {
-        assertFailsWith<InvalidInputException> {
-            cli.parse(arrayOf("--name=My@Project!", "--pid=org.test"))
-        }
-    }
-
-    @Test
-    fun testPackageId_valid() {
-        cli.parse(arrayOf("--name=Test", "--pid=org.example"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testPackageId_valid_withUnderscore() {
-        cli.parse(arrayOf("--name=Test", "--pid=org.example_app"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testPackageId_valid_trailingUnderscore() {
-        cli.parse(arrayOf("--name=Test", "--pid=a.a_"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testPackageId_invalid_hyphen() {
-        assertFailsWith<InvalidInputException> {
-            cli.parse(arrayOf("--name=Test", "--pid=org.example-app"))
-        }
-    }
-
-    @Test
-    fun testPackageId_invalid_uppercase() {
-        assertFailsWith<InvalidInputException> {
-            cli.parse(arrayOf("--name=Test", "--pid=Org.Example"))
-        }
-    }
-
-    @Test
-    fun testPackageId_invalid_startsWithDigit() {
-        assertFailsWith<InvalidInputException> {
-            cli.parse(arrayOf("--name=Test", "--pid=org.1example"))
-        }
-    }
-
-    @Test
-    fun testPackageId_invalid_emptySegment() {
-        assertFailsWith<InvalidInputException> {
-            cli.parse(arrayOf("--name=Test", "--pid=org..example"))
-        }
-    }
-
-    @Test
-    fun testPlatform_invalid_name() {
-        assertFailsWith<InvalidInputException> {
-            cli.parsePlatforms("invalid_platform")
-        }
-    }
-
-    @Test
-    fun testPlatform_invalid_uiForPlatform() {
-        assertFailsWith<InvalidInputException> {
-            cli.parsePlatforms("android(swiftui)")  // swiftui only valid for ios
-        }
-    }
-
-    // Max length validation tests
-
-    @Test
-    fun testProjectName_maxLength_valid() {
-        // 50 chars is the max
-        val name50 = "a".repeat(50)
-        cli.parse(arrayOf("--name=$name50", "--pid=org.test"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testProjectName_maxLength_invalid() {
-        // 51 chars exceeds max
-        val name51 = "a".repeat(51)
-        assertFailsWith<InvalidInputException> {
-            cli.parse(arrayOf("--name=$name51", "--pid=org.test"))
-        }
-    }
-
-    @Test
-    fun testPackageId_maxLength_valid() {
-        // 100 chars is the max
-        // Need valid format: segments starting with lowercase letter
-        val validPid = "a." + "a".repeat(97)  // 100 chars total
-        cli.parse(arrayOf("--name=Test", "--pid=$validPid"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testPackageId_maxLength_invalid() {
-        // 101 chars exceeds max (100 is the limit)
-        val longPid = "a." + "a".repeat(99)  // 2 + 99 = 101 chars total
-        assertFailsWith<InvalidInputException> {
-            cli.parse(arrayOf("--name=Test", "--pid=$longPid"))
-        }
-    }
-
-    // Default package ID generation tests
-
-    @Test
-    fun testDefaultPackageId_sanitizesSpecialChars() {
-        // Project name with special chars should generate valid package ID
-        cli.parse(arrayOf("--name=My-App_Test"))
-        // Check that http was called (meaning validation passed)
-        assertEquals(1, io.httpCalls.size)
-        // The URL should contain sanitized package ID
-        assertTrue(io.httpCalls[0].contains("org.cmp.myapptest") ||
-                   io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testDefaultPackageId_handlesDigitOnlyName() {
-        // Project name that starts with a digit should generate default package segment "project"
-        cli.parse(arrayOf("--name=1App"))
-        assertEquals(1, io.httpCalls.size)
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-        // The generated package ID should be org.cmp.project since "1app" starts with a digit
-        assertTrue(io.httpCalls[0].contains("org.cmp.project"))
-    }
-
-    @Test
-    fun testTemplateWithDefaultPackageId() {
-        cli.parse(arrayOf("--template=shared-ui", "--name=My-Test-App"))
-        assertTrue(io.printed.any { it.contains("Generating template:") })
-        assertEquals(1, io.httpCalls.size)
-    }
-
-    // Edge case tests
-
-    @Test
-    fun testProjectName_minimumLength() {
-        // Single character should work
-        cli.parse(arrayOf("--name=A", "--pid=org.test"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testPackageId_singleSegment() {
-        cli.parse(arrayOf("--name=Test", "--pid=app"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testPackageId_manySegments() {
-        cli.parse(arrayOf("--name=Test", "--pid=com.example.app.feature.module"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testPackageId_withNumbers() {
-        cli.parse(arrayOf("--name=Test", "--pid=com.example123.app456"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
-    }
-
-    @Test
-    fun testPackageId_withUnderscores() {
-        cli.parse(arrayOf("--name=Test", "--pid=com.my_company.my_app"))
-        assertTrue(io.printed.any { it.contains("Project generation complete") })
+    fun version_isSemverWithAVPrefix() {
+        assertTrue(Regex("""^v\d+\.\d+\.\d+$""").matches(KMPLI_VERSION), "appVersion was '$KMPLI_VERSION'")
     }
 }
