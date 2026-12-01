@@ -63,6 +63,16 @@ kmpli --name="MyApp" --pid="com.acme.myapp" --platforms="android,ios(swiftui),de
 kmpli --name="MyApp" --pid="com.acme.myapp" --template="library"
 ```
 
+## Built with kmpli
+
+- **[Halotap](https://github.com/chornge/halotap)**, a personal-safety app for Wear OS and Apple
+  Watch, started from `kmpli --platforms="android,ios(swiftui)"`. Its Wear OS and watchOS apps
+  were added to that project afterwards.
+- **[kmpeer](https://github.com/chornge/kmpeer)**, a Kotlin Multiplatform library on Maven Central
+  for phone-to-watch sync on Wear OS and Apple Watch. Its first commit is the unedited output of
+  `kmpli --name="kmpeer" --pid="io.github.chornge.kmpeer" --template="library" --git`, and its code
+  and history were merged in after that.
+
 ## Supported Platforms
 
 | OS | Architecture |
