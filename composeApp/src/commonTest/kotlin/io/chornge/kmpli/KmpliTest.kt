@@ -11,8 +11,8 @@ class KmpliTest {
         val printed = mutableListOf<String>()
         val errors = mutableListOf<String>()
         val httpCalls = mutableListOf<String>()
-        val extractedDirs = mutableListOf<String>()
-        val replacedPlaceholders = mutableListOf<Triple<String, String, String>>()
+        val installs = mutableListOf<InstallPlan>()
+        val existing = mutableSetOf<String>()
         var failure: Exception? = null
 
         override fun printLine(message: String) {
@@ -23,20 +23,19 @@ class KmpliTest {
             errors += message
         }
 
-        override suspend fun httpGetBytes(url: String): ByteArray {
+        override suspend fun download(url: String): ByteArray {
             httpCalls += url
             failure?.let { throw it }
             return "fake-zip-data".encodeToByteArray()
         }
 
-        override fun extractZip(zipBytes: ByteArray, projectName: String): String {
-            extractedDirs += projectName
-            return "/mock/path/$projectName"
+        override fun install(archive: ByteArray, plan: InstallPlan): String {
+            installs += plan
+            return "/abs/${plan.outputDir}/${plan.directoryName}"
         }
 
-        override fun replacePlaceholders(dirPath: String, name: String, pid: String, oldPid: String) {
-            replacedPlaceholders += Triple(dirPath, name, pid)
-        }
+        override fun existingTarget(outputDir: String, directoryName: String): String? =
+            "$outputDir/$directoryName".takeIf { it in existing }
 
         override fun urlEncode(value: String): String = value.replace(" ", "%20")
     }
@@ -175,8 +174,8 @@ class KmpliTest {
 
     @Test
     fun valuesMayFollowAsSeparateArguments() {
-        assertEquals(Kmpli.EXIT_OK, run("--name", "Foo", "--pid", "org.foo.app", "--template", "library"))
-        assertEquals("org.foo.app", io.replacedPlaceholders.single().third)
+        assertEquals(Kmpli.EXIT_OK, run("--name", "Foo", "--pid", "org.foo.app", "--template", "library", "--output", "out"))
+        assertEquals("out", io.installs.single().outputDir)
     }
 
     // --- failures ---------------------------------------------------------------------
@@ -227,11 +226,36 @@ class KmpliTest {
     // --- generation -------------------------------------------------------------------
 
     @Test
-    fun templateGeneration_downloadsExtractsAndRewritesOnce() {
+    fun templateGeneration_downloadsOnceAndInstallsIntoTheCurrentDirectory() {
         assertEquals(Kmpli.EXIT_OK, run("--template=shared-ui", "--name=Foo", "--pid=org.foo.app"))
         assertEquals(1, io.httpCalls.size)
-        assertEquals(listOf("Foo"), io.extractedDirs)
-        assertEquals(Triple("/mock/path/Foo", "Foo", "org.foo.app"), io.replacedPlaceholders.single())
+        val plan = io.installs.single()
+        assertEquals(".", plan.outputDir)
+        assertEquals("Foo", plan.directoryName)
+        assertFalse(plan.force)
+    }
+
+    @Test
+    fun theFinalPathIsReported() {
+        run("--template=library", "--name=Foo", "--pid=org.foo.app", "--output=projects")
+        assertEquals("Created /abs/projects/Foo", io.printed.last())
+    }
+
+    @Test
+    fun anExistingTargetIsRefusedBeforeDownloading() {
+        io.existing += "./Foo"
+        assertEquals(Kmpli.EXIT_FAILED, run("--template=library", "--name=Foo", "--pid=org.foo.app"))
+        assertTrue(io.errors.first().contains("./Foo already exists"), io.errors.toString())
+        assertTrue(io.errors.first().contains("--force"), io.errors.toString())
+        assertTrue(io.httpCalls.isEmpty(), "nothing should be downloaded")
+        assertTrue(io.installs.isEmpty())
+    }
+
+    @Test
+    fun forceReplacesAnExistingTarget() {
+        io.existing += "./Foo"
+        assertEquals(Kmpli.EXIT_OK, run("--template=library", "--name=Foo", "--pid=org.foo.app", "--force"))
+        assertTrue(io.installs.single().force)
     }
 
     @Test
@@ -245,17 +269,14 @@ class KmpliTest {
     @Test
     fun defaultsAreAppliedWhenNameAndPackageAreOmitted() {
         assertEquals(Kmpli.EXIT_OK, run("--template=library"))
-        assertEquals(Triple("/mock/path/CMPProject", "CMPProject", "org.cmp.cmpproject"), io.replacedPlaceholders.single())
+        assertEquals("CMPProject", io.installs.single().directoryName)
+        assertTrue(io.installs.single().rewrite.replacements.contains("io.github.kotlin.fibonacci" to "org.cmp.cmpproject"))
     }
 
     @Test
     fun theDefaultPackageIdIsTheSameInTemplateAndPlatformModes() {
-        run("--name=My-App_Test", "--template=library")
-        val templatePid = io.replacedPlaceholders.single().third
-        setup()
         run("--name=My-App_Test")
-        assertEquals(templatePid, io.replacedPlaceholders.single().third)
-        assertEquals("org.cmp.myapptest", templatePid)
+        assertTrue(io.httpCalls.single().contains("id=org.cmp.myapptest"), io.httpCalls.single())
     }
 
     // --- url building -----------------------------------------------------------------

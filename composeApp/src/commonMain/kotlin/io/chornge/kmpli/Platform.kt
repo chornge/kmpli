@@ -6,9 +6,14 @@ import kotlinx.cinterop.toKString
 import platform.posix.getenv
 
 interface Platform {
-    suspend fun httpGetBytes(url: String): ByteArray
-    fun extractZip(zipBytes: ByteArray, projectName: String): String
-    fun replacePlaceholders(dirPath: String, name: String, pid: String, oldPid: String)
+    suspend fun download(url: String): ByteArray
+
+    /** Unpacks [archive] next to its destination, rewrites it, then moves it into place. Returns the final path. */
+    fun install(archive: ByteArray, plan: InstallPlan): String
+
+    /** The path that already occupies the destination, or null when it is free. */
+    fun existingTarget(outputDir: String, directoryName: String): String?
+
     fun printLine(message: String)
     fun printError(message: String)
     fun urlEncode(value: String): String

@@ -2,9 +2,9 @@ package io.chornge.kmpli
 
 data class PlatformConfig(val name: String, val ui: String? = null)
 
-enum class BuildSystem(val id: String) {
-    GRADLE("gradle"),
-    KOTLIN("kotlin")
+enum class BuildSystem(val id: String, val label: String) {
+    GRADLE("gradle", "Gradle"),
+    KOTLIN("kotlin", "the Kotlin Toolchain")
 }
 
 sealed interface ProjectSource {
@@ -20,7 +20,21 @@ sealed interface ProjectSource {
 data class ProjectRequest(
     val name: String,
     val packageId: String,
-    val source: ProjectSource
+    val source: ProjectSource,
+    val outputDir: String = ".",
+    val force: Boolean = false
+)
+
+data class Rewrite(
+    val replacements: List<Pair<String, String>> = emptyList(),
+    val packageMoves: List<Pair<String, String>> = emptyList()
+)
+
+data class InstallPlan(
+    val outputDir: String,
+    val directoryName: String,
+    val force: Boolean,
+    val rewrite: Rewrite
 )
 
 // Mirrors what kmp.jetbrains.com enforces, so any input accepted here is accepted by the generator.

@@ -1,0 +1,164 @@
+package io.chornge.kmpli
+
+import okio.FileSystem
+import okio.IOException
+import okio.Path
+import okio.Path.Companion.toPath
+import platform.posix.getpid
+import kotlin.random.Random
+
+internal class Installer(private val fileSystem: FileSystem = FileSystem.SYSTEM) {
+
+    fun existingTarget(outputDir: String, directoryName: String): Path? {
+        val target = outputDir.toPath() / directoryName
+        return target.takeIf { fileSystem.metadataOrNull(it) != null }
+    }
+
+    /**
+     * Everything happens in a staging directory beside the destination, never in the destination
+     * itself. A rename is only atomic within one filesystem, and the system temp directory is
+     * often on another, so staging there would turn the final step into a copy.
+     */
+    fun install(archive: ByteArray, plan: InstallPlan): Path {
+        val outputDir = plan.outputDir.toPath()
+        fileSystem.createDirectories(outputDir)
+        val target = outputDir / plan.directoryName
+        ensureAvailable(target, plan.force)
+
+        val staging = outputDir / ".kmpli-${getpid()}-${Random.nextInt(0, Int.MAX_VALUE)}"
+        fileSystem.createDirectory(staging, mustCreate = true)
+        try {
+            val unpacked = staging / "unpacked"
+            Zip.extract(archive, unpacked, fileSystem)
+            val project = singleTopLevelDirectory(unpacked)
+            applyRewrite(project, plan.rewrite)
+            ensureAvailable(target, plan.force)
+            moveIntoPlace(project, target, staging / "replaced")
+        } finally {
+            runCatching { fileSystem.deleteRecursively(staging, mustExist = false) }
+        }
+        return fileSystem.canonicalize(target)
+    }
+
+    private fun ensureAvailable(target: Path, force: Boolean) {
+        if (!force && fileSystem.metadataOrNull(target) != null) {
+            generationFailed("$target already exists. Use --force to replace it, or --output to generate elsewhere.")
+        }
+    }
+
+    private fun singleTopLevelDirectory(unpacked: Path): Path {
+        val children = fileSystem.list(unpacked)
+        val only = children.singleOrNull()
+        if (only == null || fileSystem.metadataOrNull(only)?.isDirectory != true) {
+            generationFailed(
+                "The archive should hold exactly one top-level folder, but it holds ${children.size} entries"
+            )
+        }
+        return only
+    }
+
+    private fun moveIntoPlace(project: Path, target: Path, replaced: Path) {
+        val replacing = fileSystem.metadataOrNull(target) != null
+        if (replacing) fileSystem.atomicMove(target, replaced)
+        try {
+            fileSystem.atomicMove(project, target)
+        } catch (e: IOException) {
+            if (replacing) fileSystem.atomicMove(replaced, target)
+            throw e
+        }
+    }
+
+    fun applyRewrite(project: Path, rewrite: Rewrite) {
+        for (file in regularFiles(project)) {
+            rewriteFile(file, rewrite.replacements)
+        }
+        for ((oldPackage, newPackage) in rewrite.packageMoves) {
+            movePackageDirectories(project, oldPackage.split('/'), newPackage.split('/'))
+        }
+    }
+
+    /** Every regular file under [root]. Symbolic links are neither followed nor returned. */
+    fun regularFiles(root: Path): List<Path> {
+        val files = mutableListOf<Path>()
+        fun visit(dir: Path) {
+            for (child in fileSystem.list(dir)) {
+                val metadata = fileSystem.metadataOrNull(child)
+                when {
+                    metadata == null || metadata.symlinkTarget != null -> Unit
+                    metadata.isDirectory -> visit(child)
+                    metadata.isRegularFile -> files += child
+                }
+            }
+        }
+        visit(root)
+        return files
+    }
+
+    /**
+     * Rewrites one file, leaving anything that is not text byte-for-byte alone.
+     *
+     * Decoding must be strict: a lenient decode turns invalid bytes into U+FFFD, and writing
+     * that back corrupts every jar and image in the project.
+     */
+    fun rewriteFile(path: Path, replacements: List<Pair<String, String>>) {
+        val text = (if (replacements.isEmpty()) null else readTextOrNull(path)) ?: return
+        val updated = replacements.fold(text) { current, (old, new) -> current.replace(old, new) }
+        if (updated != text) fileSystem.write(path) { writeUtf8(updated) }
+    }
+
+    private fun readTextOrNull(path: Path): String? {
+        val bytes = fileSystem.read(path) { readByteArray() }
+        if (bytes.any { it == 0.toByte() }) return null
+        return try {
+            bytes.decodeToString(throwOnInvalidSequence = true)
+        } catch (_: CharacterCodingException) {
+            null
+        }
+    }
+
+    fun movePackageDirectories(root: Path, oldPackage: List<String>, newPackage: List<String>) {
+        if (oldPackage == newPackage) return
+        val matches = mutableListOf<Path>()
+        fun visit(dir: Path, relative: List<String>) {
+            for (child in fileSystem.list(dir).filter(::isRealDirectory)) {
+                val path = relative + child.name
+                if (path.size >= oldPackage.size && path.takeLast(oldPackage.size) == oldPackage) {
+                    matches += child
+                } else {
+                    visit(child, path)
+                }
+            }
+        }
+        visit(root, emptyList())
+        for (match in matches) movePackage(match, oldPackage.size, newPackage)
+    }
+
+    private fun isRealDirectory(path: Path): Boolean =
+        fileSystem.metadataOrNull(path)?.let { it.isDirectory && it.symlinkTarget == null } == true
+
+    private fun movePackage(packageDir: Path, depth: Int, newPackage: List<String>) {
+        var base = packageDir
+        repeat(depth) { base = checkNotNull(base.parent) }
+        val parked = base / ".kmpli-package"
+        fileSystem.atomicMove(packageDir, parked)
+
+        var emptied = checkNotNull(packageDir.parent)
+        while (emptied != base && fileSystem.list(emptied).isEmpty()) {
+            fileSystem.delete(emptied)
+            emptied = checkNotNull(emptied.parent)
+        }
+
+        val destination = newPackage.fold(base) { parent, segment -> parent / segment }
+        if (fileSystem.metadataOrNull(destination) == null) {
+            destination.parent?.let { fileSystem.createDirectories(it) }
+            fileSystem.atomicMove(parked, destination)
+            return
+        }
+        for (child in fileSystem.list(parked)) {
+            val moved = destination / child.name
+            if (fileSystem.metadataOrNull(moved) != null) generationFailed("Cannot move $child: $moved already exists")
+            fileSystem.atomicMove(child, moved)
+        }
+        fileSystem.delete(parked)
+    }
+}

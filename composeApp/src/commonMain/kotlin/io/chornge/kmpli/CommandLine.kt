@@ -15,6 +15,8 @@ internal val OPTIONS = listOf(
     Option("--platforms", takesValue = true),
     Option("--build-system", takesValue = true),
     Option("--include-tests", takesValue = false),
+    Option("--output", takesValue = true),
+    Option("--force", takesValue = false),
     Option("--help", takesValue = false, alias = "-h"),
     Option("--version", takesValue = false, alias = "-v")
 )
@@ -113,5 +115,11 @@ private fun toRequest(options: Map<String, String?>): ProjectRequest {
     val packageId = options["--pid"] ?: ProjectRules.defaultPackageId(name)
     ProjectRules.packageIdError(packageId)?.let(::invalidInput)
 
-    return ProjectRequest(name, packageId, source)
+    return ProjectRequest(
+        name = name,
+        packageId = packageId,
+        source = source,
+        outputDir = options["--output"] ?: ".",
+        force = "--force" in options
+    )
 }

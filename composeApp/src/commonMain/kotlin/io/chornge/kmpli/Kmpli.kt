@@ -48,30 +48,45 @@ class Kmpli(private val io: Platform = Platform()) {
     }
 
     private suspend fun generate(request: ProjectRequest) {
-        when (val source = request.source) {
-            is ProjectSource.FromTemplate -> generateFromTemplate(request, source.template)
-            is ProjectSource.FromPlatforms -> generateFromPlatforms(request, source)
+        if (!request.force) {
+            io.existingTarget(request.outputDir, request.name)?.let { existing ->
+                generationFailed(
+                    "$existing already exists. Use --force to replace it, or --output to generate elsewhere."
+                )
+            }
         }
-        io.printLine("Project generation complete!")
+        val (archive, rewrite) = when (val source = request.source) {
+            is ProjectSource.FromTemplate -> downloadTemplate(request, source.template)
+            is ProjectSource.FromPlatforms -> downloadFromGenerator(request, source)
+        }
+        val path = io.install(archive, InstallPlan(request.outputDir, request.name, request.force, rewrite))
+        io.printLine("Created $path")
     }
 
-    private suspend fun generateFromTemplate(request: ProjectRequest, template: Template) {
-        io.printLine("Generating template: ${template.id} -> ${template.description}")
-        val zipBytes = io.httpGetBytes(template.url)
-        val extractedDir = io.extractZip(zipBytes, request.name)
-        io.replacePlaceholders(extractedDir, request.name, request.packageId, template.oldPackageId)
+    private suspend fun downloadTemplate(request: ProjectRequest, template: Template): Pair<ByteArray, Rewrite> {
+        io.printLine("Generating ${request.name} from template ${template.id} (${template.description})")
+        val rewrite = Rewrite(
+            replacements = listOf(
+                template.oldPackageId to request.packageId,
+                "KotlinProject" to request.name,
+                "KMP-App-Template" to request.name
+            ),
+            packageMoves = listOf(template.oldPackageId.replace('.', '/') to request.packageId.replace('.', '/'))
+        )
+        return io.download(template.url) to rewrite
     }
 
-    private suspend fun generateFromPlatforms(request: ProjectRequest, source: ProjectSource.FromPlatforms) {
+    private suspend fun downloadFromGenerator(
+        request: ProjectRequest,
+        source: ProjectSource.FromPlatforms
+    ): Pair<ByteArray, Rewrite> {
+        val targets = source.platforms.joinToString(", ") { platform ->
+            platform.ui?.let { "${platform.name} ($it)" } ?: platform.name
+        }
+        val tests = if (source.includeTests) ", including tests" else ""
+        io.printLine("Generating ${request.name} for $targets with ${source.buildSystem.label}$tests")
         val url = buildUrl(request.name, request.packageId, source.platforms, source.includeTests, source.buildSystem)
-
-        io.printLine("Generating project for platform(s):")
-        source.platforms.forEach { io.printLine("• ${it.name}${it.ui?.let { ui -> " ($ui)" } ?: ""}") }
-        if (source.includeTests) io.printLine("• including tests")
-
-        val zipBytes = io.httpGetBytes(url)
-        val extractedDir = io.extractZip(zipBytes, request.name)
-        io.replacePlaceholders(extractedDir, request.name, request.packageId, "org.example.project")
+        return io.download(url) to Rewrite()
     }
 
     fun buildUrl(
@@ -120,6 +135,8 @@ private val HELP = """
                            Default: ${ProjectRules.DEFAULT_PLATFORMS}
       --build-system ID    gradle (default) or kotlin, for --platforms only
       --include-tests      Include sample tests, for --platforms only
+      --output DIR         Directory to create the project in. Default: the current directory
+      --force              Replace an existing project directory of the same name
       --help, -h           Show this help
       --version, -v        Show the installed version
 
