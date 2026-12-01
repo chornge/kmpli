@@ -24,8 +24,8 @@ internal class WizardInput(private val terminal: Terminal, interactive: Boolean?
         interactive ?: runCatching { terminal.enterRawMode().close() }.isSuccess
     }
 
-    // Running out of input is not the same as cancelling: both end the wizard without a result,
-    // but only cancelling is a choice, so the caller must be able to tell them apart.
+    // Running out of input is not the same as canceling: both end the wizard without a result,
+    // but only canceling is a choice, so the caller must be able to tell them apart.
     var exhausted = false
         private set
 
@@ -58,12 +58,12 @@ internal class WizardInput(private val terminal: Terminal, interactive: Boolean?
             val answer = ask("Choice", "${defaultIndex + 1}")?.trim()
             val index = answer?.toIntOrNull()?.minus(1)
             choice = when {
-                answer == null || answer.equals("q", ignoreCase = true) -> CANCELLED
+                answer == null || answer.equals("q", ignoreCase = true) -> CANCELED
                 index != null && index in options.indices -> index
                 else -> null.also { terminal.println(danger("  ✗ Enter a number from 1 to ${options.size}")) }
             }
         }
-        return choice.takeIf { it != CANCELLED }
+        return choice.takeIf { it != CANCELED }
     }
 
     private fun selectWithArrows(options: List<String>, startIndex: Int): Int? {
@@ -72,14 +72,14 @@ internal class WizardInput(private val terminal: Terminal, interactive: Boolean?
         return terminal.receiveKeyEvents { event ->
             val moved = moveCursor(event.key, cursor, options.size)
             val outcome = when {
-                event.ctrl && event.key == "c" -> CANCELLED
+                event.ctrl && event.key == "c" -> CANCELED
                 event.key == "Enter" -> cursor
-                event.key in setOf("Escape", "q") -> CANCELLED
+                event.key in setOf("Escape", "q") -> CANCELED
                 else -> null
             }
             if (outcome != null || moved != null) clearSelectList(options.size)
             when {
-                outcome != null -> InputReceiver.Status.Finished(outcome.takeIf { it != CANCELLED })
+                outcome != null -> InputReceiver.Status.Finished(outcome.takeIf { it != CANCELED })
                 moved != null -> InputReceiver.Status.Continue.also {
                     cursor = moved
                     renderSelectList(options, cursor)
@@ -108,6 +108,6 @@ internal class WizardInput(private val terminal: Terminal, interactive: Boolean?
     }
 
     private companion object {
-        const val CANCELLED = -1
+        const val CANCELED = -1
     }
 }

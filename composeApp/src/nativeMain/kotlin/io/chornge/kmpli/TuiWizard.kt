@@ -77,7 +77,7 @@ class TuiWizard(
         while (step != null && result == null) step = next(step)
         if (result == null && !input.exhausted) {
             terminal.println()
-            terminal.println(muted("  Cancelled."))
+            terminal.println(muted("  Canceled."))
         }
         return result
     }

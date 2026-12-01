@@ -14,7 +14,7 @@ private fun runWizard(): Int {
             wizard.printProgress("Starting project generation...")
             Kmpli().create(result)
         }
-        // Cancelling is a choice and exits 0. Running out of input means nobody could answer, as
+        // Canceling is a choice and exits 0. Running out of input means nobody could answer, as
         // with `docker run` without -it, so reporting success would hide that nothing was created.
         wizard.wasInputExhausted -> {
             writeStderr("Error: no input available to answer the wizard's prompts.")

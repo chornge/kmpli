@@ -69,7 +69,7 @@ class TuiWizardFlowTest {
     }
 
     @Test
-    fun cancellingAtConfirmationReturnsNothing() {
+    fun cancelingAtConfirmationReturnsNothing() {
         val run = run("1", "3", "MyApp", "com.acme.app", "3")
         assertNull(run.result)
         assertFalse(run.exhausted)
@@ -102,7 +102,7 @@ class TuiWizardFlowTest {
     // --- numbered choices -------------------------------------------------------------
 
     @Test
-    fun aTypoReAsksInsteadOfCancelling() {
+    fun aTypoReAsksInsteadOfCanceling() {
         val run = run("x", "9", "1", "3", "MyApp", "com.acme.app", "1")
         assertEquals(Template.Library, run.result.template)
         assertTrue(run.output.contains("Enter a number from 1 to 2"), run.output)
@@ -113,7 +113,7 @@ class TuiWizardFlowTest {
         val run = run("q")
         assertNull(run.result)
         assertFalse(run.exhausted, "quitting is a choice, not missing input")
-        assertTrue(run.output.contains("Cancelled"))
+        assertTrue(run.output.contains("Canceled"))
     }
 
     @Test
