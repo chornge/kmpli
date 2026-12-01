@@ -54,10 +54,10 @@ internal class Installer(
     // project replaced with --force would otherwise survive inside the staging directory.
     @OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
     private fun deleteTree(path: Path) {
-        if (fileSystem.metadataOrNull(path) == null) return
+        val metadata = fileSystem.metadataOrNull(path) ?: return
         if (isWindows()) {
-            fileSystem.listRecursively(path, followSymlinks = false)
-                .filter { fileSystem.metadataOrNull(it)?.isRegularFile == true }
+            val files = if (metadata.isDirectory) fileSystem.listRecursively(path) else sequenceOf(path)
+            files.filter { fileSystem.metadataOrNull(it)?.isRegularFile == true }
                 .forEach { chmod(it.toString(), READ_WRITE.convert()) }
         }
         fileSystem.deleteRecursively(path, mustExist = false)
