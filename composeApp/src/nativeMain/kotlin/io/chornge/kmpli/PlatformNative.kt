@@ -44,6 +44,8 @@ internal class NativePlatform(
     override fun existingTarget(outputDir: String, directoryName: String): String? =
         installer.existingTarget(outputDir, directoryName)?.toString()
 
+    override fun gitAvailable(): Boolean = Git().isAvailable()
+
     override fun readCache(key: String): ByteArray? = cache.read(key)
 
     override fun writeCache(key: String, bytes: ByteArray): Boolean = cache.write(key, bytes)

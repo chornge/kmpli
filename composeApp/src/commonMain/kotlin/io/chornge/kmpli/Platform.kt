@@ -14,6 +14,8 @@ interface Platform {
     /** The path that already occupies the destination, or null when it is free. */
     fun existingTarget(outputDir: String, directoryName: String): String?
 
+    fun gitAvailable(): Boolean
+
     fun readCache(key: String): ByteArray?
 
     /** Stores [bytes] under [key], returning false when the cache cannot be written. */

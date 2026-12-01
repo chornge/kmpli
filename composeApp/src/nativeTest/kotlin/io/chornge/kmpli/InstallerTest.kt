@@ -155,6 +155,48 @@ class InstallerTest {
         )
     }
 
+    // --- git ---------------------------------------------------------------------------
+
+    private class RecordingShell(val failOn: String? = null) : CommandRunner {
+        val calls = mutableListOf<Pair<String, String>>()
+        override fun run(directory: String, command: String): Int {
+            calls += directory to command
+            return if (failOn != null && command.startsWith(failOn)) 1 else 0
+        }
+    }
+
+    @Test
+    fun gitRunsInsideTheStagedProjectBeforeItIsMoved() {
+        val output = freshTempDir("install-git")
+        val shell = RecordingShell()
+
+        Installer(git = Git(shell)).install(archive, plan(output).copy(git = true))
+
+        assertEquals(listOf("git init -q", "git add -A", "git commit -q -m \"Initial commit\""), shell.calls.map { it.second })
+        assertTrue(shell.calls.all { ".kmpli-" in it.first }, "git must run in staging: ${shell.calls}")
+        assertTrue((output / "MyApp/README.md").exists())
+    }
+
+    @Test
+    fun aFailedCommitLeavesNothingBehind() {
+        val output = freshTempDir("install-git-fail")
+        val shell = RecordingShell(failOn = "git commit")
+
+        val message = assertFailsWith<GenerationException> {
+            Installer(git = Git(shell)).install(archive, plan(output).copy(git = true))
+        }.message!!
+
+        assertTrue(message.contains("git commit") && message.contains("nothing was created"), message)
+        assertTrue(fs.list(output).isEmpty(), "neither the project nor staging may remain: ${fs.list(output)}")
+    }
+
+    @Test
+    fun withoutGitTheShellIsNeverUsed() {
+        val shell = RecordingShell()
+        Installer(git = Git(shell)).install(archive, plan(freshTempDir("install-no-git")))
+        assertTrue(shell.calls.isEmpty())
+    }
+
     // --- symbolic links ---------------------------------------------------------------
 
     @Test

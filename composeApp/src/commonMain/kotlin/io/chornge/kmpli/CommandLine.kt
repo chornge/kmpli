@@ -19,6 +19,7 @@ internal val OPTIONS = listOf(
     Option("--output", takesValue = true),
     Option("--force", takesValue = false),
     Option("--offline", takesValue = false),
+    Option("--git", takesValue = false),
     Option("--prefetch", takesValue = false),
     Option("--help", takesValue = false, alias = "-h"),
     Option("--version", takesValue = false, alias = "-v")
@@ -132,6 +133,7 @@ private fun toRequest(options: Map<String, String?>): ProjectRequest {
         source = source,
         outputDir = options["--output"] ?: ".",
         force = "--force" in options,
-        offline = "--offline" in options
+        offline = "--offline" in options,
+        git = "--git" in options
     )
 }

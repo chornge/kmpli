@@ -7,7 +7,10 @@ import okio.Path.Companion.toPath
 import platform.posix.getpid
 import kotlin.random.Random
 
-internal class Installer(private val fileSystem: FileSystem = FileSystem.SYSTEM) {
+internal class Installer(
+    private val fileSystem: FileSystem = FileSystem.SYSTEM,
+    private val git: Git = Git()
+) {
 
     fun existingTarget(outputDir: String, directoryName: String): Path? {
         val target = outputDir.toPath() / directoryName
@@ -32,6 +35,7 @@ internal class Installer(private val fileSystem: FileSystem = FileSystem.SYSTEM)
             Zip.extract(archive, unpacked, fileSystem)
             val project = singleTopLevelDirectory(unpacked)
             applyRewrite(project, plan.rewrite)
+            if (plan.git) git.commitEverything(fileSystem.canonicalize(project))
             ensureAvailable(target, plan.force)
             moveIntoPlace(project, target, staging / "replaced")
         } finally {

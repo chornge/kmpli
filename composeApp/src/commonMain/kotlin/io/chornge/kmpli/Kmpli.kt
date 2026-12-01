@@ -59,12 +59,15 @@ class Kmpli(
                 )
             }
         }
+        if (request.git && !io.gitAvailable()) generationFailed("--git needs git on your PATH")
         val (archive, rewrite) = when (val source = request.source) {
             is ProjectSource.FromTemplate -> downloadTemplate(request, source.template)
             is ProjectSource.FromPlatforms -> downloadFromGenerator(request, source)
         }
-        val path = io.install(archive, InstallPlan(request.outputDir, request.name, request.force, rewrite))
+        val plan = InstallPlan(request.outputDir, request.name, request.force, rewrite, request.git)
+        val path = io.install(archive, plan)
         io.printLine("Created $path")
+        if (request.git) io.printLine("Initialized a git repository with the generated files as its first commit")
     }
 
     private suspend fun downloadTemplate(request: ProjectRequest, template: Template): Pair<ByteArray, Rewrite> {
@@ -180,6 +183,7 @@ private val HELP = """
       --include-tests      Include sample tests, for --platforms only
       --output DIR         Directory to create the project in. Default: the current directory
       --force              Replace an existing project directory of the same name
+      --git                Initialize a git repository and commit the generated project
       --offline            Use only the template cache, never the network (--template only)
       --prefetch           Download every pinned template into the cache, then exit
       --help, -h           Show this help

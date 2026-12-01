@@ -11,7 +11,8 @@ data class InstallPlan(
     val outputDir: String,
     val directoryName: String,
     val force: Boolean,
-    val rewrite: Rewrite
+    val rewrite: Rewrite,
+    val git: Boolean = false
 )
 
 /** The identifiers a project derives from its name and package ID, following kmp.jetbrains.com. */

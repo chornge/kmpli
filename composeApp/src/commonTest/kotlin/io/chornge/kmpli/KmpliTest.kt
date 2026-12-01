@@ -15,6 +15,7 @@ class KmpliTest {
         val existing = mutableSetOf<String>()
         val cache = mutableMapOf<String, ByteArray>()
         var cacheLocation: String? = "/home/me/.kmpli/cache"
+        var hasGit = true
         var failure: Exception? = null
 
         override fun printLine(message: String) {
@@ -38,6 +39,8 @@ class KmpliTest {
 
         override fun existingTarget(outputDir: String, directoryName: String): String? =
             "$outputDir/$directoryName".takeIf { it in existing }
+
+        override fun gitAvailable(): Boolean = hasGit
 
         override fun readCache(key: String): ByteArray? = cache[key]
 
@@ -300,6 +303,21 @@ class KmpliTest {
     fun platformGeneration_keepsTheGeneratorsOutput() {
         run("--name=Bar", "--pid=org.bar.app", "--platforms=android")
         assertEquals(Rewrite(), io.installs.single().rewrite)
+    }
+
+    @Test
+    fun gitIsPassedThroughToTheInstall() {
+        run("--name=Bar", "--pid=org.bar.app", "--git")
+        assertTrue(io.installs.single().git)
+        assertTrue(io.printed.last().contains("git repository"), io.printed.toString())
+    }
+
+    @Test
+    fun gitWithoutGitInstalledFailsBeforeDownloading() {
+        io.hasGit = false
+        assertEquals(Kmpli.EXIT_FAILED, run("--name=Bar", "--pid=org.bar.app", "--git"))
+        assertTrue(io.errors.first().contains("--git needs git"), io.errors.toString())
+        assertTrue(io.httpCalls.isEmpty())
     }
 
     // --- offline cache -----------------------------------------------------------------
