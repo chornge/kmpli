@@ -1,62 +1,86 @@
 name: Upstream Check
 
-# kmpli depends on two things it does not control: the project generator at
-# kmp.jetbrains.com, and the template branches in the Kotlin org's repositories. Both can
-# change on a day nothing is pushed here, so a per-PR trigger would never notice. This runs
-# on a schedule instead.
+# kmpli depends on things it does not control: the generator at kmp.jetbrains.com, the template
+# repositories, and the build tooling a generated project pulls in. Any of them can change on a
+# day nothing is pushed here, so this runs on a schedule. It is deliberately not part of the
+# build gate: an upstream outage must never block a merge.
 #
-# Deliberately NOT part of build-gate: an upstream outage must never block a merge.
+# Issues and pull requests are only opened from main, so a manual run on a branch is side-effect
+# free. Actions are pinned to commit SHAs, with their release in a trailing comment.
 on:
   schedule:
-    # Daily, off the hour to avoid GitHub's scheduling congestion.
     - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
-  upstream-check:
-    name: Upstream Check
+  # Every pinned archive must still download and hash to its pin. A mismatch means GitHub
+  # changed how it builds archives, and every user's --template is failing.
+  pins:
+    name: Template pins
+    runs-on: ubuntu-24.04
+    outputs:
+      moved: ${{ steps.moved.outputs.moved }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify pins and look for upstream movement
+        id: moved
+        run: |
+          set -euo pipefail
+          rc=0
+          : > moved.txt
+          while read -r id repo branch commit sha256; do
+            actual=$(curl -fsSL --max-time 60 "https://codeload.github.com/$repo/zip/$commit" | sha256sum | cut -d ' ' -f 1) \
+              || actual="a failed download"
+            if [ "$actual" != "$sha256" ]; then
+              echo "::error::$id: the archive of pinned commit $commit hashes to $actual, not $sha256"
+              rc=1
+            fi
+
+            head=$(git ls-remote "https://github.com/$repo" "refs/heads/$branch" | cut -f 1)
+            if [ -z "$head" ]; then
+              echo "::error::$id: branch $branch of $repo no longer exists"
+              rc=1
+            elif [ "$head" != "$commit" ]; then
+              if new_sha=$(curl -fsSL --max-time 60 "https://codeload.github.com/$repo/zip/$head" | sha256sum | cut -d ' ' -f 1); then
+                echo "$id moved: $commit -> $head"
+                echo "$id $repo $branch $head $new_sha" >> moved.txt
+              else
+                echo "::error::$id: could not download the archive of $head"
+                rc=1
+              fi
+            else
+              echo "ok    $id at $commit"
+            fi
+          done < <(python3 scripts/template_pins.py list)
+
+          {
+            echo "moved<<EOF"
+            cat moved.txt
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          exit $rc
+
+  # Tests the binary users actually have against today's upstream.
+  released:
+    name: Released binary
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The amper templates returned 404 for months because nothing checked them. The URLs are
-      # read from Template.kt rather than hardcoded, so a newly added template is covered the
-      # day it lands.
-      - name: Template URLs still resolve
-        run: |
-          set -u
-          # Not anchored on a .zip suffix: the codeload URLs end in the branch name instead.
-          # Template.kt holds no URLs other than the template archives.
-          urls=$(grep -oE 'https://[^"]+' composeApp/src/commonMain/kotlin/io/chornge/kmpli/Template.kt)
-          test -n "$urls" || { echo "::error::no template URLs found in Template.kt"; exit 1; }
-
-          rc=0
-          for u in $urls; do
-            code=$(curl -s -o /dev/null -L -w "%{http_code}" --max-time 30 "$u")
-            if [ "$code" = "200" ]; then
-              echo "ok    $code  $u"
-            else
-              echo "::error::template URL returned $code: $u"
-              rc=1
-            fi
-          done
-          exit $rc
-
-      # Tests the binary users actually have, not a fresh build of main. A regression in this
-      # repository is the per-PR smoke test's job; this one is about upstream moving.
       - name: Download the released binary
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eux
           tag=$(gh api "repos/${{ github.repository }}/releases/latest" -q .tag_name)
-          echo "testing released $tag"
           curl -fsSL -o kmpli "https://github.com/${{ github.repository }}/releases/download/$tag/kmpli-linux-x64"
           chmod +x kmpli
           ./kmpli --version
@@ -65,61 +89,221 @@ jobs:
         run: |
           set -eux
           mkdir -p work && cd work
-
-          # ios(swiftui) and server exercise the two branches that differ inside buildUrl:
-          # an explicit UI, and a target that emits an engine key rather than a ui key.
           ../kmpli --name=UpstreamCheck --pid=org.upstream.check \
             --platforms="android,ios(swiftui),server" --include-tests
+          test -n "$(ls -A UpstreamCheck)"
 
-          test -d UpstreamCheck || { echo "::error::no project directory produced"; exit 1; }
-          test -n "$(ls -A UpstreamCheck)" || { echo "::error::project directory is empty"; exit 1; }
-          ls -la UpstreamCheck
-
-      # The URL check above proves the archives are reachable. It does not prove kmpli can
-      # consume them, and those are not the same thing: when github.com began answering the
-      # archive redirect with a content-security-policy header around 9 KB, every URL still
-      # returned 200 while every --template run died on the curl engine's header line limit.
-      # Nothing here noticed, because nothing ran generation. This step closes that gap.
-      #
-      # Ids are read from Template.kt for the same reason the URLs are, so a template added
-      # there is covered the day it lands. Note this runs the released binary, so a failure
-      # can also mean the release predates a URL fix already merged here.
       - name: Template generation still works
         run: |
           set -eu
-          ids=$(sed -nE 's/^[[:space:]]*(id = )?"([a-z][a-z0-9-]*)",.*/\2/p' \
-            composeApp/src/commonMain/kotlin/io/chornge/kmpli/Template.kt)
-          test -n "$ids" || { echo "::error::no template ids found in Template.kt"; exit 1; }
-
           mkdir -p tpl && cd tpl
           rc=0
-          for id in $ids; do
-            rm -rf "$id" && mkdir "$id" && cd "$id"
-            if ../../kmpli --name=TplCheck --pid=org.tpl.check --template="$id" >log.txt 2>&1 \
-              && [ -d TplCheck ] && [ -n "$(ls -A TplCheck)" ]; then
+          for id in $(python3 ../scripts/template_pins.py list | cut -d ' ' -f 1); do
+            mkdir "$id"
+            if (cd "$id" && ../../kmpli --name=TplCheck --pid=org.tpl.check --template="$id" >log.txt 2>&1) \
+              && [ -n "$(ls -A "$id/TplCheck")" ]; then
               echo "ok    $id"
             else
               echo "::error::template generation failed for $id"
-              tail -5 log.txt || true
+              tail -5 "$id/log.txt" || true
               rc=1
             fi
-            cd ..
           done
           exit $rc
 
-      # Nobody watches the Actions tab of a repository that is not being pushed to, so a
-      # scheduled failure would otherwise be silent. One issue per outage, not one per day.
-      - name: Report a failure
-        if: failure()
+  build:
+    name: Build kmpli
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: JDK-17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Cache Kotlin/Native
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key: ${{ runner.os }}-LinuxX64-konan-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-LinuxX64-konan-
+
+      - name: Build
+        run: |
+          sudo apt-get update && sudo apt-get install -y zlib1g-dev
+          ./gradlew linkReleaseExecutableLinuxX64
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kmpli
+          path: composeApp/build/bin/linuxX64/releaseExecutable/kmpli.kexe
+          if-no-files-found: error
+          retention-days: 1
+
+  # Generating is not enough: the output has to configure and compile with today's Gradle
+  # plugins and Compose resources. Each template, and one spec from the generator.
+  generated:
+    name: Build generated (${{ matrix.kind }})
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [library, shared-ui, native-ui, shared-ui-toolchain, native-ui-toolchain, platforms]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: JDK-21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Download kmpli
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kmpli
+          path: bin
+
+      - name: Generate, check and build
+        run: |
+          chmod +x bin/kmpli.kexe
+          scripts/build-generated.sh bin/kmpli.kexe "${{ matrix.kind }}"
+
+  # When a template branch moves, repin it, prove the new archive generates a clean project that
+  # builds, and open a pull request. One branch and one pull request, updated on later runs.
+  bump:
+    name: Bump template pins
+    needs: pins
+    if: needs.pins.outputs.moved != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      # Without persisted credentials the push below uses the token it names, so the pull request
+      # it opens runs CI like any other.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK-21 and JDK-17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: "temurin"
+          java-version: |
+            21
+            17
+
+      - name: Cache Kotlin/Native
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key: ${{ runner.os }}-LinuxX64-konan-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-LinuxX64-konan-
+
+      - name: Repin
+        env:
+          MOVED: ${{ needs.pins.outputs.moved }}
+        run: |
+          set -eu
+          echo "$MOVED" | while read -r id repo branch commit sha256; do
+            [ -n "$id" ] || continue
+            python3 scripts/template_pins.py set "$repo" "$branch" "$commit" "$sha256"
+          done
+          git diff --stat
+
+      - name: Build kmpli with the new pins
+        run: |
+          sudo apt-get update && sudo apt-get install -y zlib1g-dev
+          ./gradlew linkReleaseExecutableLinuxX64
+
+      - name: Generate, check and build each moved template
+        env:
+          MOVED: ${{ needs.pins.outputs.moved }}
+        run: |
+          set -eu
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          for id in $(echo "$MOVED" | cut -d ' ' -f 1); do
+            scripts/build-generated.sh composeApp/build/bin/linuxX64/releaseExecutable/kmpli.kexe "$id"
+          done
+
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT || github.token }}
+          MOVED: ${{ needs.pins.outputs.moved }}
+        run: |
+          set -eu
+          branch="upstream/template-pins"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git commit -am "Bump Template Pins"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" "$branch"
+
+          {
+            echo "## Why"
+            echo ""
+            echo "These template branches moved upstream since they were pinned:"
+            echo ""
+            echo "$MOVED" | while read -r id repo branch_name commit sha256; do
+              if [ -n "$id" ]; then
+                echo "- \`$id\`: $repo \`$branch_name\` is now at [\`${commit:0:12}\`](https://github.com/$repo/commit/$commit)"
+              fi
+            done
+            echo ""
+            echo "## What changes"
+            echo ""
+            echo "Each pin in \`Template.kt\` moves to the new commit and the SHA-256 of its archive."
+            echo ""
+            echo "## Testing"
+            echo ""
+            echo "Before opening this, the workflow built kmpli with the new pins, generated each moved template, checked it for upstream leftovers with \`scripts/check-generated.sh\`, and built it with \`scripts/build-generated.sh\`."
+            echo ""
+            echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } > body.md
+
+          existing=$(gh pr list --head "$branch" --state open --json number -q '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --body-file body.md
+          else
+            gh pr create --base main --head "$branch" --title "Bump Template Pins" --body-file body.md
+          fi
+
+  # Nobody watches the Actions tab of a quiet repository, so a scheduled failure would otherwise
+  # be silent. One issue per outage, not one per day.
+  report:
+    name: Report a failure
+    needs: [pins, released, build, generated, bump]
+    if: failure() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+
+    permissions:
+      issues: write
+
+    steps:
+      - name: Open an issue unless one is already open
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -u
           title="Upstream check is failing"
           existing=$(gh issue list --state open --search "$title in:title" --json number -q '.[0].number // empty')
-
           if [ -n "$existing" ]; then
-            echo "already reported in #$existing, not commenting again"
+            echo "already reported in #$existing"
             exit 0
           fi
 
@@ -128,15 +312,14 @@ jobs:
 
           Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-          This job verifies three things kmpli does not control:
+          It checks what kmpli does not control:
 
-          - every template URL in \`Template.kt\` still returns 200
-          - \`--platforms\` generation still works against kmp.jetbrains.com, using the latest
-            released binary rather than a build of main
-          - \`--template\` generation still works for every template in \`Template.kt\`, which
-            covers the case where an archive is reachable but kmpli cannot consume it
+          - every pinned template archive still downloads and matches its SHA-256
+          - the latest released binary still generates from kmp.jetbrains.com and every template
+          - a project generated from each template, and from one generator spec, still builds
+          - a moved template branch could be repinned and its new archive builds
 
-          Check the run log to see which one failed. While this issue stays open the job will not
-          file another, so close it once the cause is resolved.
+          The run log says which one failed. While this issue stays open no other is filed, so
+          close it once the cause is resolved.
           EOF
           )"
