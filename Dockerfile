@@ -23,12 +23,10 @@ LABEL org.opencontainers.image.source="https://github.com/chornge/kmpli" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
-# The documented Linux runtime prerequisites, and nothing else. ca-certificates is the trust
-# store kmpli verifies against, and unzip is what it shells out to when unpacking a project.
-# curl is deliberately absent: the binary links libcurl statically, and only the installer
-# script needs the curl command.
+# The one documented Linux runtime prerequisite: the trust store kmpli verifies TLS against.
+# kmpli links libcurl statically and unpacks archives itself, so neither curl nor unzip is needed.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates unzip \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # TARGETARCH is amd64 or arm64; the release assets call those x64 and arm64. Both are copied
