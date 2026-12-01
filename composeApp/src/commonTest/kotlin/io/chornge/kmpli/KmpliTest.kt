@@ -57,7 +57,7 @@ class KmpliTest {
         id = "fake",
         description = "Fake",
         source = Pin("Kotlin/fake", "main", "0123456789abcdef0123456789abcdef01234567", Sha256.hex(fakeArchive)),
-        oldPackageId = "com.jetbrains.kmpapp"
+        upstream = Upstream(packageId = "com.jetbrains.kmpapp", rootProjectName = "KMP-App-Template")
     )
 
     private fun templateRequest(force: Boolean = false, outputDir: String = ".") = ProjectRequest(
@@ -270,6 +270,20 @@ class KmpliTest {
         assertEquals(Kmpli.EXIT_FAILED, run("--template=library", "--name=Foo", "--pid=org.foo.app"))
         assertTrue(io.errors.first().contains("does not match its pinned SHA-256"), io.errors.toString())
         assertTrue(io.installs.isEmpty(), "an unverified archive must never be installed")
+    }
+
+    @Test
+    fun templateGeneration_plansTheRewriteForTheProject() {
+        cli.create(templateRequest())
+        val rewrite = io.installs.single().rewrite
+        assertTrue(rewrite.replacements.contains("com.jetbrains.kmpapp" to "org.foo.app"), rewrite.toString())
+        assertEquals(listOf("com/jetbrains/kmpapp" to "org/foo/app"), rewrite.packageMoves)
+    }
+
+    @Test
+    fun platformGeneration_keepsTheGeneratorsOutput() {
+        run("--name=Bar", "--pid=org.bar.app", "--platforms=android")
+        assertEquals(Rewrite(), io.installs.single().rewrite)
     }
 
     @Test

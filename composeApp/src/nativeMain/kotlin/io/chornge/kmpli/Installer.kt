@@ -69,6 +69,16 @@ internal class Installer(private val fileSystem: FileSystem = FileSystem.SYSTEM)
     }
 
     fun applyRewrite(project: Path, rewrite: Rewrite) {
+        for ((from, to) in rewrite.moves) {
+            val source = project / from.toPath()
+            if (fileSystem.metadataOrNull(source) == null) continue
+            val destination = project / to.toPath()
+            fileSystem.deleteRecursively(destination, mustExist = false)
+            fileSystem.atomicMove(source, destination)
+        }
+        for (removal in rewrite.removals) {
+            fileSystem.deleteRecursively(project / removal.toPath(), mustExist = false)
+        }
         for (file in regularFiles(project)) {
             rewriteFile(file, rewrite.replacements)
         }
@@ -101,8 +111,8 @@ internal class Installer(private val fileSystem: FileSystem = FileSystem.SYSTEM)
      * that back corrupts every jar and image in the project.
      */
     fun rewriteFile(path: Path, replacements: List<Pair<String, String>>) {
-        val text = (if (replacements.isEmpty()) null else readTextOrNull(path)) ?: return
-        val updated = replacements.fold(text) { current, (old, new) -> current.replace(old, new) }
+        val text = readTextOrNull(path) ?: return
+        val updated = rewriteText(path.name, text, replacements)
         if (updated != text) fileSystem.write(path) { writeUtf8(updated) }
     }
 

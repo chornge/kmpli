@@ -68,15 +68,7 @@ class Kmpli(private val io: Platform = Platform()) {
         io.printLine("Source: ${template.source.label}")
         val archive = io.download(template.source.url)
         verify(template, archive)
-        val rewrite = Rewrite(
-            replacements = listOf(
-                template.oldPackageId to request.packageId,
-                "KotlinProject" to request.name,
-                "KMP-App-Template" to request.name
-            ),
-            packageMoves = listOf(template.oldPackageId.replace('.', '/') to request.packageId.replace('.', '/'))
-        )
-        return archive to rewrite
+        return archive to templateRewrite(template, ProjectIdentity(request.name, request.packageId))
     }
 
     private fun verify(template: Template, archive: ByteArray) {

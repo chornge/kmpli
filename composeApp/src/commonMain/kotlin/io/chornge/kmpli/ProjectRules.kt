@@ -25,18 +25,6 @@ data class ProjectRequest(
     val force: Boolean = false
 )
 
-data class Rewrite(
-    val replacements: List<Pair<String, String>> = emptyList(),
-    val packageMoves: List<Pair<String, String>> = emptyList()
-)
-
-data class InstallPlan(
-    val outputDir: String,
-    val directoryName: String,
-    val force: Boolean,
-    val rewrite: Rewrite
-)
-
 // Mirrors what kmp.jetbrains.com enforces, so any input accepted here is accepted by the generator.
 object ProjectRules {
     const val DEFAULT_NAME = "CMPProject"

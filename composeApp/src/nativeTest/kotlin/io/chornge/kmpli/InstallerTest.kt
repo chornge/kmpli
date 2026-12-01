@@ -122,6 +122,39 @@ class InstallerTest {
         assertEquals("KotlinProject", (output / "notes.txt").readText())
     }
 
+    @Test
+    fun scaffoldingIsRemovedAndTheCleanReadmePromoted() {
+        val output = freshTempDir("install-scaffolding")
+        val upstream = storedZip(
+            "KMP-App-Template-abc/README.md" to "This is a template",
+            "KMP-App-Template-abc/.github/CLEAN_README.md" to "# KotlinProject",
+            "KMP-App-Template-abc/.github/workflows/template-cleanup.yml" to "rm LICENSE",
+            "KMP-App-Template-abc/list.json" to "[]",
+            "KMP-App-Template-abc/LICENSE" to "Apache"
+        )
+        val cleanup = rewrite.copy(moves = listOf(".github/CLEAN_README.md" to "README.md"), removals = listOf(".github", "list.json"))
+
+        val path = installer.install(upstream, InstallPlan(output.toString(), "MyApp", false, cleanup))
+
+        assertEquals("# MyApp", (path / "README.md").readText())
+        assertFalse((path / ".github").exists(), "the cleanup workflow would delete LICENSE on the first push")
+        assertFalse((path / "list.json").exists())
+        assertTrue((path / "LICENSE").exists(), "the license must be kept")
+    }
+
+    @Test
+    fun generatedBundleIdsAreSanitizedWithoutAnyReplacements() {
+        val output = freshTempDir("install-xcconfig")
+        val generated = storedZip("App/iosApp/Configuration/Config.xcconfig" to "PRODUCT_BUNDLE_IDENTIFIER=com.acme.my_app.My_App\$(TEAM_ID)\n")
+
+        val path = installer.install(generated, InstallPlan(output.toString(), "My_App", false, Rewrite()))
+
+        assertEquals(
+            "PRODUCT_BUNDLE_IDENTIFIER=com.acme.my-app.My-App\$(TEAM_ID)\n",
+            (path / "iosApp/Configuration/Config.xcconfig").readText()
+        )
+    }
+
     // --- symbolic links ---------------------------------------------------------------
 
     @Test
