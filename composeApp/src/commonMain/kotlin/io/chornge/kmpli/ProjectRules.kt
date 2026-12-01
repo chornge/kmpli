@@ -22,7 +22,8 @@ data class ProjectRequest(
     val packageId: String,
     val source: ProjectSource,
     val outputDir: String = ".",
-    val force: Boolean = false
+    val force: Boolean = false,
+    val offline: Boolean = false
 )
 
 // Mirrors what kmp.jetbrains.com enforces, so any input accepted here is accepted by the generator.

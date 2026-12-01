@@ -23,7 +23,10 @@ private const val REQUEST_TIMEOUT_MILLIS = 30_000L
 
 actual fun Platform(): Platform = NativePlatform()
 
-internal class NativePlatform(private val installer: Installer = Installer()) : Platform {
+internal class NativePlatform(
+    private val installer: Installer = Installer(),
+    private val cache: ArchiveCache = ArchiveCache(ArchiveCache.defaultDirectory())
+) : Platform {
     private val client by lazy { NetClient() }
 
     override suspend fun download(url: String): ByteArray {
@@ -40,6 +43,12 @@ internal class NativePlatform(private val installer: Installer = Installer()) : 
 
     override fun existingTarget(outputDir: String, directoryName: String): String? =
         installer.existingTarget(outputDir, directoryName)?.toString()
+
+    override fun readCache(key: String): ByteArray? = cache.read(key)
+
+    override fun writeCache(key: String, bytes: ByteArray): Boolean = cache.write(key, bytes)
+
+    override fun cacheLocation(): String? = cache.directory?.toString()
 
     override fun printLine(message: String) = println(message)
 

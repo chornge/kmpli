@@ -13,6 +13,8 @@ class KmpliTest {
         val httpCalls = mutableListOf<String>()
         val installs = mutableListOf<InstallPlan>()
         val existing = mutableSetOf<String>()
+        val cache = mutableMapOf<String, ByteArray>()
+        var cacheLocation: String? = "/home/me/.kmpli/cache"
         var failure: Exception? = null
 
         override fun printLine(message: String) {
@@ -37,6 +39,16 @@ class KmpliTest {
         override fun existingTarget(outputDir: String, directoryName: String): String? =
             "$outputDir/$directoryName".takeIf { it in existing }
 
+        override fun readCache(key: String): ByteArray? = cache[key]
+
+        override fun writeCache(key: String, bytes: ByteArray): Boolean {
+            if (cacheLocation == null) return false
+            cache[key] = bytes
+            return true
+        }
+
+        override fun cacheLocation(): String? = cacheLocation
+
         override fun urlEncode(value: String): String = value.replace(" ", "%20")
     }
 
@@ -60,13 +72,17 @@ class KmpliTest {
         upstream = Upstream(packageId = "com.jetbrains.kmpapp", rootProjectName = "KMP-App-Template")
     )
 
-    private fun templateRequest(force: Boolean = false, outputDir: String = ".") = ProjectRequest(
-        name = "Foo",
-        packageId = "org.foo.app",
-        source = ProjectSource.FromTemplate(fakeTemplate),
-        outputDir = outputDir,
-        force = force
-    )
+    private val cacheKey = "${fakeTemplate.source.commit}.zip"
+
+    private fun templateRequest(force: Boolean = false, outputDir: String = ".", offline: Boolean = false) =
+        ProjectRequest(
+            name = "Foo",
+            packageId = "org.foo.app",
+            source = ProjectSource.FromTemplate(fakeTemplate),
+            outputDir = outputDir,
+            force = force,
+            offline = offline
+        )
 
     private fun request(vararg args: String): ProjectRequest =
         (parseCommandLine(arrayOf(*args)) as Command.Generate).request
@@ -284,6 +300,77 @@ class KmpliTest {
     fun platformGeneration_keepsTheGeneratorsOutput() {
         run("--name=Bar", "--pid=org.bar.app", "--platforms=android")
         assertEquals(Rewrite(), io.installs.single().rewrite)
+    }
+
+    // --- offline cache -----------------------------------------------------------------
+
+    @Test
+    fun aDownloadedArchiveIsCachedUnderItsCommit() {
+        cli.create(templateRequest())
+        assertTrue(io.cache.getValue(cacheKey).contentEquals(fakeArchive))
+    }
+
+    @Test
+    fun aVerifiedCachedArchiveIsUsedWithoutTheNetwork() {
+        io.cache[cacheKey] = fakeArchive
+        assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest()))
+        assertTrue(io.httpCalls.isEmpty(), "a cache hit needs no download")
+        assertEquals(1, io.installs.size)
+    }
+
+    @Test
+    fun aCachedArchiveThatFailsVerificationIsReplaced() {
+        io.cache[cacheKey] = "tampered".encodeToByteArray()
+        assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest()))
+        assertEquals(1, io.httpCalls.size)
+        assertTrue(io.errors.any { it.contains("does not match its pin") }, io.errors.toString())
+        assertTrue(io.cache.getValue(cacheKey).contentEquals(fakeArchive))
+    }
+
+    @Test
+    fun offlineGenerationUsesTheCache() {
+        io.cache[cacheKey] = fakeArchive
+        assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest(offline = true)))
+        assertTrue(io.httpCalls.isEmpty())
+    }
+
+    @Test
+    fun offlineGenerationFailsClearlyWhenTheTemplateWasNeverCached() {
+        assertEquals(Kmpli.EXIT_FAILED, cli.create(templateRequest(offline = true)))
+        assertTrue(io.httpCalls.isEmpty(), "--offline must never touch the network")
+        assertTrue(io.errors.first().contains("kmpli --prefetch"), io.errors.toString())
+    }
+
+    @Test
+    fun offlineNeedsATemplate() {
+        assertUsageError("--offline", "--name=Foo", expected = "--offline needs --template")
+    }
+
+    @Test
+    fun prefetchDownloadsOnlyWhatIsMissing() {
+        val other = Template(
+            "other", "Other", Pin("Kotlin/other", "main", "f".repeat(40), Sha256.hex(fakeArchive)),
+            fakeTemplate.upstream
+        )
+        io.cache[cacheKey] = fakeArchive
+        val prefetcher = Kmpli(io, templates = listOf(fakeTemplate, other))
+
+        assertEquals(Kmpli.EXIT_OK, prefetcher.run(arrayOf("--prefetch")))
+        assertEquals(listOf(other.source.url), io.httpCalls)
+        assertTrue(io.cache.containsKey("${"f".repeat(40)}.zip"))
+        assertTrue(io.printed.last().contains("All 2 templates are cached"), io.printed.toString())
+    }
+
+    @Test
+    fun prefetchFailsWhenNothingCanBeCached() {
+        io.cacheLocation = null
+        assertEquals(Kmpli.EXIT_FAILED, Kmpli(io, templates = listOf(fakeTemplate)).run(arrayOf("--prefetch")))
+        assertTrue(io.errors.first().contains("KMPLI_CACHE_DIR"), io.errors.toString())
+    }
+
+    @Test
+    fun prefetchStandsAlone() {
+        assertUsageError("--prefetch", "--offline", expected = "--prefetch cannot be combined with --offline")
     }
 
     @Test

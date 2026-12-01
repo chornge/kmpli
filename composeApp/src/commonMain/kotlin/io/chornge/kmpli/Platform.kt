@@ -14,6 +14,13 @@ interface Platform {
     /** The path that already occupies the destination, or null when it is free. */
     fun existingTarget(outputDir: String, directoryName: String): String?
 
+    fun readCache(key: String): ByteArray?
+
+    /** Stores [bytes] under [key], returning false when the cache cannot be written. */
+    fun writeCache(key: String, bytes: ByteArray): Boolean
+
+    fun cacheLocation(): String?
+
     fun printLine(message: String)
     fun printError(message: String)
     fun urlEncode(value: String): String

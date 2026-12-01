@@ -7,7 +7,10 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
-class Kmpli(private val io: Platform = Platform()) {
+class Kmpli(
+    private val io: Platform = Platform(),
+    private val templates: List<Template> = Template.all
+) {
 
     companion object {
         const val EXIT_OK = 0
@@ -19,6 +22,7 @@ class Kmpli(private val io: Platform = Platform()) {
         when (val command = parseCommandLine(args)) {
             Command.Help -> printHelp()
             Command.Version -> io.printLine("kmpli $KMPLI_VERSION")
+            Command.Prefetch -> prefetch()
             is Command.Generate -> generate(command.request)
         }
     }
@@ -66,9 +70,42 @@ class Kmpli(private val io: Platform = Platform()) {
     private suspend fun downloadTemplate(request: ProjectRequest, template: Template): Pair<ByteArray, Rewrite> {
         io.printLine("Generating ${request.name} from template ${template.id} (${template.description})")
         io.printLine("Source: ${template.source.label}")
-        val archive = io.download(template.source.url)
-        verify(template, archive)
+        val archive = cachedArchive(template) ?: if (request.offline) {
+            generationFailed(
+                "Template ${template.id} is not in the offline cache (${io.cacheLocation() ?: "unavailable"}). " +
+                    "Run 'kmpli --prefetch' while online first."
+            )
+        } else {
+            downloadArchive(template).also { io.writeCache(cacheKey(template), it) }
+        }
         return archive to templateRewrite(template, ProjectIdentity(request.name, request.packageId))
+    }
+
+    private fun cacheKey(template: Template) = "${template.source.commit}.zip"
+
+    private fun cachedArchive(template: Template): ByteArray? {
+        val cached = io.readCache(cacheKey(template))
+        val verified = cached != null && Sha256.hex(cached) == template.source.sha256
+        when {
+            verified -> io.printLine("Using the cached archive, verified against SHA-256 ${template.source.sha256}")
+            cached != null -> io.printError("Ignoring a cached ${template.id} archive that does not match its pin")
+        }
+        return cached.takeIf { verified }
+    }
+
+    private suspend fun downloadArchive(template: Template): ByteArray =
+        io.download(template.source.url).also { verify(template, it) }
+
+    private suspend fun prefetch() {
+        val location = io.cacheLocation()
+            ?: generationFailed("There is nowhere to cache templates: set KMPLI_CACHE_DIR or HOME")
+        for (template in templates) {
+            io.printLine("${template.id}: ${template.source.label}")
+            if (cachedArchive(template) == null && !io.writeCache(cacheKey(template), downloadArchive(template))) {
+                generationFailed("Could not write to the template cache at $location")
+            }
+        }
+        io.printLine("All ${templates.size} templates are cached in $location, ready for --offline.")
     }
 
     private fun verify(template: Template, archive: ByteArray) {
@@ -143,6 +180,8 @@ private val HELP = """
       --include-tests      Include sample tests, for --platforms only
       --output DIR         Directory to create the project in. Default: the current directory
       --force              Replace an existing project directory of the same name
+      --offline            Use only the template cache, never the network (--template only)
+      --prefetch           Download every pinned template into the cache, then exit
       --help, -h           Show this help
       --version, -v        Show the installed version
 
