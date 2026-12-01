@@ -48,6 +48,8 @@ expect 2 "$bin" --template=library --platforms=android
 expect 2 "$bin" --template=library --include-tests
 expect 2 "$bin" --name=Smoke --pid=single
 expect 2 "$bin" --name=Smoke --pid=org.class.app
+expect 2 "$bin" --name="Trail " --pid=org.smoke.trail --template=library
+grep -q "Did you mean 'Trail'?" stderr.txt || fail "a name ending in a space was not explained"
 [ "$(ls -A | grep -cvE '^std(out|err)\.txt$')" = 0 ] || fail "a usage error created files: $(ls -A)"
 
 expect 0 "$bin" --name="Smoke Test" --pid=org.smoke.test_app --template=library --output=out --git

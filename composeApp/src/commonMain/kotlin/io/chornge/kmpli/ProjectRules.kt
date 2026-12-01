@@ -62,12 +62,19 @@ object ProjectRules {
 
     fun nameError(name: String): String? = when {
         name.isEmpty() -> "Project name must not be empty"
+        name.trim() != name -> surroundingWhitespaceError(name)
         name.length > MAX_NAME_LENGTH ->
             "Project name is ${name.length} characters long; the limit is $MAX_NAME_LENGTH"
         name[0] !in 'a'..'z' && name[0] !in 'A'..'Z' -> "Project name must start with a Latin letter: '$name'"
         !NAME_CHARACTERS.matches(name) ->
             "Project name may only contain Latin letters, digits, spaces, '_' and '-': '$name'"
         else -> null
+    }
+
+    private fun surroundingWhitespaceError(name: String): String {
+        val trimmed = name.trim()
+        val hint = if (nameError(trimmed) == null) " Did you mean '$trimmed'?" else ""
+        return "Project name must not start or end with whitespace: '$name'.$hint"
     }
 
     fun packageIdError(packageId: String): String? {

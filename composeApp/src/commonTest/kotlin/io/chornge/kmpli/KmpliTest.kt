@@ -214,6 +214,11 @@ class KmpliTest {
     }
 
     @Test
+    fun aNameWithATrailingSpaceIsAUsageError() {
+        assertUsageError("--name=Trail ", "--template=library", expected = "Did you mean 'Trail'?")
+    }
+
+    @Test
     fun valuesMayFollowAsSeparateArguments() {
         val parsed = request("--name", "Foo", "--pid", "org.foo.app", "--template", "library", "--output", "out", "--force")
         assertEquals(

@@ -354,7 +354,8 @@ nothing is generated.
 Names and package IDs follow the same rules as kmp.jetbrains.com: a name starts with a Latin
 letter, and a package ID has at least two segments, none of them a Java keyword. kmpli also
 rejects Kotlin keywords such as `fun` or `object`, which the generator accepts but which would
-produce a package that does not compile.
+produce a package that does not compile, and a name that ends in a space, which would become a
+directory whose name ends in one.
 
 **Output and exit codes.** Progress goes to stdout and every error to stderr. The exit code is
 worth relying on in a script or CI job:
