@@ -1,11 +1,17 @@
 package io.chornge.kmpli
 
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.UnsafeNumber
+import kotlinx.cinterop.convert
 import okio.FileSystem
 import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
+import platform.posix.chmod
 import platform.posix.getpid
 import kotlin.random.Random
+
+private const val READ_WRITE = 0b110_110_110
 
 internal class Installer(
     private val fileSystem: FileSystem = FileSystem.SYSTEM,
@@ -39,9 +45,22 @@ internal class Installer(
             ensureAvailable(target, plan.force)
             moveIntoPlace(project, target, staging / "replaced")
         } finally {
-            runCatching { fileSystem.deleteRecursively(staging, mustExist = false) }
+            runCatching { deleteTree(staging) }
         }
         return fileSystem.canonicalize(target)
+    }
+
+    // Git marks its object files read-only, and Windows refuses to delete a read-only file, so a
+    // project replaced with --force would otherwise survive inside the staging directory.
+    @OptIn(ExperimentalForeignApi::class, UnsafeNumber::class)
+    private fun deleteTree(path: Path) {
+        if (fileSystem.metadataOrNull(path) == null) return
+        if (isWindows()) {
+            fileSystem.listRecursively(path, followSymlinks = false)
+                .filter { fileSystem.metadataOrNull(it)?.isRegularFile == true }
+                .forEach { chmod(it.toString(), READ_WRITE.convert()) }
+        }
+        fileSystem.deleteRecursively(path, mustExist = false)
     }
 
     private fun ensureAvailable(target: Path, force: Boolean) {
@@ -77,11 +96,11 @@ internal class Installer(
             val source = project / from.toPath()
             if (fileSystem.metadataOrNull(source) == null) continue
             val destination = project / to.toPath()
-            fileSystem.deleteRecursively(destination, mustExist = false)
+            deleteTree(destination)
             fileSystem.atomicMove(source, destination)
         }
         for (removal in rewrite.removals) {
-            fileSystem.deleteRecursively(project / removal.toPath(), mustExist = false)
+            deleteTree(project / removal.toPath())
         }
         for (file in regularFiles(project)) {
             rewriteFile(file, rewrite.replacements)

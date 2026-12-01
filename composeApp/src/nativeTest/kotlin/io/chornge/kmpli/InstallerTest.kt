@@ -1,6 +1,8 @@
 package io.chornge.kmpli
 
+import kotlinx.cinterop.convert
 import okio.Path
+import platform.posix.chmod
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -8,6 +10,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.UnsafeNumber::class)
 class InstallerTest {
 
     private val installer = Installer()
@@ -76,6 +79,19 @@ class InstallerTest {
         assertFalse((output / "MyApp/stale.txt").exists(), "the old project should be gone")
         assertEquals("MyApp", (output / "MyApp/README.md").readText())
         assertTrue(leftovers(output).isEmpty(), "staging must be cleaned up: ${leftovers(output)}")
+    }
+
+    @Test
+    fun forceReplacesAProjectHoldingReadOnlyFiles() {
+        val output = freshTempDir("install-force-readonly")
+        val gitObject = output / "MyApp/.git/objects/ab/cdef"
+        gitObject.writeText("blob")
+        chmod(gitObject.toString(), "444".toInt(8).convert())
+
+        installer.install(archive, plan(output, force = true))
+
+        assertFalse((output / "MyApp/.git").exists(), "the old project should be gone")
+        assertEquals(listOf("MyApp"), fs.list(output).map { it.name }, "staging must be cleaned up")
     }
 
     @Test
