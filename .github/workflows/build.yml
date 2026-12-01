@@ -3,14 +3,10 @@ name: Build
 # Runs on pull requests to main and on demand. Actions are pinned to commit SHAs, with the
 # release they correspond to in a trailing comment.
 on:
+  # No paths-ignore: a path-filtered workflow never reports the required `build` check, so a
+  # documentation-only pull request could not merge without bypassing the ruleset.
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "LICENSE"
-      - ".gitignore"
-      - "Formula/**"
-      - "bucket/**"
   workflow_dispatch:
 
 concurrency:
@@ -21,8 +17,45 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, so the merge base exists to diff against.
+          fetch-depth: 0
+
+      - name: Decide whether anything but documentation changed
+        id: filter
+        run: |
+          set -eu
+
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "event is ${{ github.event_name }}; building everything"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed=$(git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD")
+          echo "changed files:"
+          printf '%s\n' "$changed" | sed 's/^/  /'
+
+          # Inverted on purpose: any path not recognized as documentation or a package manifest builds.
+          if printf '%s\n' "$changed" | grep -qvE '(\.md$|^LICENSE$|^\.gitignore$|^Formula/|^bucket/|^$)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "documentation or manifests only; the build jobs will be skipped"
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: Test (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -300,19 +333,45 @@ jobs:
   # leg, so this gate reports a stable one; if: always() makes it fail rather than skip.
   build-gate:
     name: build
-    needs: [test, build, smoke-test-linux-arm64]
+    needs: [changes, test, build, smoke-test-linux-arm64]
     if: always()
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Require every job to have succeeded
+      - name: Require every job to have succeeded or been skipped
         run: |
-          echo "test:  ${{ needs.test.result }}"
-          echo "build: ${{ needs.build.result }}"
-          echo "arm64: ${{ needs.smoke-test-linux-arm64.result }}"
-          if [ "${{ needs.test.result }}" != "success" ] \
-            || [ "${{ needs.build.result }}" != "success" ] \
-            || [ "${{ needs.smoke-test-linux-arm64.result }}" != "success" ]; then
+          set -eu
+
+          echo "changes: ${{ needs.changes.result }} (code=${{ needs.changes.outputs.code }})"
+          if [ "${{ needs.changes.result }}" != "success" ]; then
+            echo "::error::the changes job did not succeed, so nothing can be trusted to have been skipped on purpose"
+            exit 1
+          fi
+
+          failed=0
+          for pair in \
+            "test:${{ needs.test.result }}" \
+            "build:${{ needs.build.result }}" \
+            "arm64:${{ needs.smoke-test-linux-arm64.result }}"; do
+            name=${pair%%:*}
+            result=${pair#*:}
+            printf '%-7s %s\n' "$name:" "$result"
+            # Skipped passes only because `changes` succeeded above, and only when nothing but
+            # documentation changed: a code change that skipped a job is a failure.
+            case "$result" in
+              success) ;;
+              skipped) [ "${{ needs.changes.outputs.code }}" = "false" ] || failed=1 ;;
+              *) failed=1 ;;
+            esac
+          done
+
+          if [ "$failed" -ne 0 ]; then
             echo "::error::build-gate failed"
             exit 1
+          fi
+
+          if [ "${{ needs.changes.outputs.code }}" = "true" ]; then
+            echo "All required jobs succeeded"
+          else
+            echo "Documentation or manifests only; nothing needed building"
           fi
