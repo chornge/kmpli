@@ -1,9 +1,6 @@
 package io.chornge.kmpli
 
 import io.ktor.client.HttpClient
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.toKString
-import platform.posix.getenv
 
 interface Platform {
     suspend fun download(url: String): ByteArray
@@ -31,9 +28,6 @@ interface Platform {
 expect fun Platform(): Platform
 
 expect fun NetClient(): HttpClient
-
-@OptIn(ExperimentalForeignApi::class)
-fun osName(): String = getenv("OSTYPE")?.toKString() ?: "unknown"
 
 class HttpStatusException(message: String) : GenerationException(message)
 
