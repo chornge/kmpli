@@ -1,91 +1,154 @@
-# Kmpli launcher - auto-downloads and runs the appropriate binary for Windows
+# kmpli launcher: runs a verified kmpli release, downloading it on first use.
+#
+#   kmpli --update                   install the latest release
+#   $env:KMPLI_VERSION = "v1.8.0"    run that release instead of the installed one
+#   $env:KMPLI_NO_UPDATE_CHECK = 1   skip the daily check for a newer release
 
 $ErrorActionPreference = "Stop"
+# The progress bar makes Invoke-WebRequest many times slower on Windows PowerShell.
+$ProgressPreference = "SilentlyContinue"
 
-$REPO = "chornge/kmpli"
-$CACHE_DIR = "$env:USERPROFILE\.kmpli\bin"
-$BINARY_NAME = "kmpli-windows-x64.exe"
-$DISPLAY_NAME = "Windows x64"
+$Repo = "chornge/kmpli"
+$Asset = "kmpli-windows-x64.exe"
+$KmpliHome = if ($env:KMPLI_HOME) { $env:KMPLI_HOME } else { Join-Path $env:USERPROFILE ".kmpli" }
+$BinDir = Join-Path $KmpliHome "bin"
+$VersionFile = Join-Path $KmpliHome "version"
+$CheckStamp = Join-Path $KmpliHome "last-update-check"
 
-# Check for locally built binary first (for development)
-$LOCAL_BUILD_PATH = ".\composeApp\build\bin\mingwX64\releaseExecutable\kmpli.exe"
-if (Test-Path $LOCAL_BUILD_PATH)
+function Stop-Launcher([string]$Message)
 {
-    & $LOCAL_BUILD_PATH $args
-    exit $LASTEXITCODE
-}
-
-# Check for cached binary
-$CACHED_BINARY = Join-Path $CACHE_DIR $BINARY_NAME
-if (Test-Path $CACHED_BINARY)
-{
-    & $CACHED_BINARY $args
-    exit $LASTEXITCODE
-}
-
-# Download binary from GitHub releases
-Write-Host "🔍 Detecting platform: $DISPLAY_NAME" -ForegroundColor Cyan
-Write-Host "📦 Downloading kmpli binary..." -ForegroundColor Cyan
-
-# Create cache directory
-New-Item -ItemType Directory -Force -Path $CACHE_DIR | Out-Null
-
-# Get the latest release tag
-try
-{
-    $releaseInfo = Invoke-RestMethod -Uri "https://api.github.com/repos/$REPO/releases/latest"
-    $LATEST_TAG = $releaseInfo.tag_name
-}
-catch
-{
-    Write-Host "❌ Failed to fetch latest release information" -ForegroundColor Red
-    Write-Host "   Please check your internet connection or visit:" -ForegroundColor Yellow
-    Write-Host "   https://github.com/$REPO/releases" -ForegroundColor Yellow
+    [Console]::Error.WriteLine("kmpli: $Message")
     exit 1
 }
 
-if (-not $LATEST_TAG)
+function Test-Tag([string]$Tag)
 {
-    Write-Host "❌ Failed to determine latest release version" -ForegroundColor Red
-    exit 1
+    return [bool]($Tag -match '^v\d+\.\d+\.\d+$')
 }
 
-# Validate tag format (prevents command injection)
-if (-not ($LATEST_TAG -match '^v\d+\.\d+\.\d+$'))
+function Get-LatestTag([int]$TimeoutSec = 20)
 {
-    Write-Host "❌ Invalid release tag format: $LATEST_TAG" -ForegroundColor Red
-    Write-Host "   Expected format: vX.Y.Z (e.g., v1.2.6)" -ForegroundColor Yellow
-    exit 1
+    try
+    {
+        $tag = (Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -TimeoutSec $TimeoutSec -UseBasicParsing).tag_name
+    }
+    catch
+    {
+        return $null
+    }
+    if (Test-Tag $tag) { return $tag }
+    return $null
 }
 
-Write-Host "📥 Downloading version $LATEST_TAG..." -ForegroundColor Cyan
-
-# Download the binary
-$DOWNLOAD_URL = "https://github.com/$REPO/releases/download/$LATEST_TAG/$BINARY_NAME"
-$TEMP_FILE = Join-Path $CACHE_DIR "$BINARY_NAME.tmp"
-
-try
+function Get-InstalledTag
 {
-    Invoke-WebRequest -Uri $DOWNLOAD_URL -OutFile $TEMP_FILE -ErrorAction Stop
-}
-catch
-{
-    Write-Host "❌ Failed to download binary from:" -ForegroundColor Red
-    Write-Host "   $DOWNLOAD_URL" -ForegroundColor Yellow
-    Write-Host "" -ForegroundColor Yellow
-    Write-Host "   This might mean:" -ForegroundColor Yellow
-    Write-Host "   1. No release exists for your platform ($DISPLAY_NAME)" -ForegroundColor Yellow
-    Write-Host "   2. You need to build from source:" -ForegroundColor Yellow
-    Write-Host "      .\gradlew.bat build" -ForegroundColor Yellow
-    exit 1
+    if (-not (Test-Path $VersionFile)) { return $null }
+    $tag = (Get-Content $VersionFile -Raw).Trim()
+    if (Test-Tag $tag) { return $tag }
+    return $null
 }
 
-# Move to final location
-Move-Item -Path $TEMP_FILE -Destination $CACHED_BINARY -Force
+# Installs a release only after its binary matches the release's own SHA256SUMS.
+function Install-Release([string]$Tag)
+{
+    $base = "https://github.com/$Repo/releases/download/$Tag"
+    New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+    $tmp = Join-Path $BinDir (".download." + [System.IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    try
+    {
+        [Console]::Error.WriteLine("Downloading kmpli $Tag ($Asset)...")
+        try
+        {
+            Invoke-WebRequest -Uri "$base/SHA256SUMS" -OutFile (Join-Path $tmp "SHA256SUMS") -UseBasicParsing
+        }
+        catch
+        {
+            Stop-Launcher "$Tag publishes no SHA256SUMS, so it cannot be verified. Releases from v1.8.0 on can."
+        }
+        try
+        {
+            Invoke-WebRequest -Uri "$base/$Asset" -OutFile (Join-Path $tmp $Asset) -UseBasicParsing
+        }
+        catch
+        {
+            Stop-Launcher "could not download $base/$Asset"
+        }
 
-Write-Host "✅ Successfully downloaded kmpli" -ForegroundColor Green
-Write-Host ""
+        $expected = Get-Content (Join-Path $tmp "SHA256SUMS") | ForEach-Object {
+            $fields = $_ -split '\s+'
+            if ($fields.Count -ge 2 -and ($fields[1] -eq $Asset -or $fields[1] -eq "*$Asset")) { $fields[0].ToLowerInvariant() }
+        } | Select-Object -First 1
+        $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $tmp $Asset)).Hash.ToLowerInvariant()
+        if (-not $expected -or $expected -ne $actual)
+        {
+            Stop-Launcher "$Asset from $Tag does not match SHA256SUMS (expected $expected, got $actual); not installed"
+        }
 
-# Execute the binary
-& $CACHED_BINARY $args
+        $destination = Join-Path $BinDir $Tag
+        New-Item -ItemType Directory -Force -Path $destination | Out-Null
+        Move-Item -Force (Join-Path $tmp $Asset) (Join-Path $destination $Asset)
+        # Launchers before v1.8.0 cached an unverified binary here.
+        Remove-Item -Force (Join-Path $BinDir $Asset) -ErrorAction SilentlyContinue
+        [Console]::Error.WriteLine("Verified SHA-256 $actual")
+    }
+    finally
+    {
+        Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+    }
+}
+
+if ($args.Count -eq 1 -and $args[0] -eq "--update")
+{
+    $current = Get-InstalledTag
+    $latest = Get-LatestTag
+    if (-not $latest) { Stop-Launcher "could not reach GitHub to find the latest release" }
+    if ($current -eq $latest -and (Test-Path (Join-Path (Join-Path $BinDir $latest) $Asset)))
+    {
+        Write-Output "kmpli $latest is up to date."
+        exit 0
+    }
+    Install-Release $latest
+    Set-Content -Path $VersionFile -Value $latest
+    Get-ChildItem $BinDir -Force | Where-Object { $_.Name -ne $latest -and -not $_.Name.StartsWith(".download.") } |
+        Remove-Item -Recurse -Force
+    Write-Output "Updated kmpli $(if ($current) { $current } else { '(none)' }) -> $latest"
+    exit 0
+}
+
+$record = $false
+if ($env:KMPLI_VERSION)
+{
+    if (-not (Test-Tag $env:KMPLI_VERSION)) { Stop-Launcher "KMPLI_VERSION must look like v1.8.0, not '$env:KMPLI_VERSION'" }
+    $tag = $env:KMPLI_VERSION
+}
+else
+{
+    $tag = Get-InstalledTag
+    if (-not $tag)
+    {
+        $tag = Get-LatestTag
+        if (-not $tag) { Stop-Launcher "could not reach GitHub to find the latest release" }
+        $record = $true
+    }
+}
+
+$binary = Join-Path (Join-Path $BinDir $tag) $Asset
+if (-not (Test-Path $binary)) { Install-Release $tag }
+if ($record) { Set-Content -Path $VersionFile -Value $tag }
+
+# At most once a day, and only when someone is watching stderr, so scripts and CI never wait on it.
+$checkDue = -not (Test-Path $CheckStamp) -or (Get-Item $CheckStamp).LastWriteTime -lt (Get-Date).AddDays(-1)
+if (-not $env:KMPLI_VERSION -and -not $env:KMPLI_NO_UPDATE_CHECK -and -not [Console]::IsErrorRedirected `
+    -and -not ($args -contains "--offline") -and $checkDue)
+{
+    Set-Content -Path $CheckStamp -Value "" -ErrorAction SilentlyContinue
+    $latest = Get-LatestTag 3
+    if ($latest -and $latest -ne $tag)
+    {
+        [Console]::Error.WriteLine("kmpli $latest is available (this is $tag). Run 'kmpli --update' to install it.")
+    }
+}
+
+& $binary @args
 exit $LASTEXITCODE

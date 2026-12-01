@@ -1,87 +1,48 @@
-# =============================================================
-# Windows/Powershell installer for Kmpli CLI
-# Supports both: irm pipe and local git clone
-# =============================================================
+# Installs the kmpli launcher, which downloads the kmpli binary on first run and verifies it
+# against the release's SHA256SUMS before running it.
+#
+#   irm https://raw.githubusercontent.com/chornge/kmpli/main/install.ps1 | iex
 
-$installDir = "$env:USERPROFILE\.kmpli"
-$launcherScript = ".\kmpli.ps1"
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+
 $repo = "chornge/kmpli"
-$batchWrapper = "$installDir\kmpli.bat"
+$installDir = Join-Path $env:USERPROFILE ".kmpli"
+$launcher = Join-Path $installDir "kmpli.ps1"
+$batchWrapper = Join-Path $installDir "kmpli.bat"
 
-# Create install directory if it doesn't exist
-Write-Host "Installing kmpli launcher..." -ForegroundColor Cyan
+Write-Host "Installing the kmpli launcher..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 
-# Check if running from local clone or irm pipe
-if (Test-Path $launcherScript)
-{
-    Write-Host "   Using local launcher script..." -ForegroundColor Gray
-    try
-    {
-        Copy-Item $launcherScript -Destination "$installDir\kmpli.ps1" -Force -ErrorAction Stop
-    }
-    catch
-    {
-        Write-Host "Failed to copy launcher script: $_" -ForegroundColor Red
-        exit 1
-    }
-}
-else
-{
-    Write-Host "   Downloading launcher script..." -ForegroundColor Gray
-    $launcherUrl = "https://raw.githubusercontent.com/$repo/main/kmpli.ps1"
-    try
-    {
-        Invoke-WebRequest -Uri $launcherUrl -OutFile "$installDir\kmpli.ps1" -UseBasicParsing -ErrorAction Stop
-    }
-    catch
-    {
-        Write-Host "Failed to download launcher script: $_" -ForegroundColor Red
-        exit 1
-    }
-}
-
-# Create a batch wrapper to make it easier to call
-$batchContent = @"
-@echo off
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$installDir\kmpli.ps1" %*
-"@
-
+# Always downloaded, never copied from the current directory, which under `irm | iex` is
+# wherever the user happened to be.
 try
 {
-    Set-Content -Path $batchWrapper -Value $batchContent -Force -ErrorAction Stop
+    Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$repo/main/kmpli.ps1" -OutFile $launcher -UseBasicParsing
 }
 catch
 {
-    Write-Host "Failed to create batch wrapper: $_" -ForegroundColor Red
+    Write-Host "Failed to download the launcher: $_" -ForegroundColor Red
     exit 1
 }
 
-# Add to PATH if not already there
-if (-not ($env:Path -split ";" | Where-Object { $_ -eq $installDir }))
+Set-Content -Path $batchWrapper -Force -Value @"
+@echo off
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$launcher" %*
+"@
+
+# Only the user's own PATH is read and written. $env:Path is that merged with the machine PATH,
+# so writing it back would copy every machine entry into the user's.
+$userPath = [Environment]::GetEnvironmentVariable("Path", [EnvironmentVariableTarget]::User)
+$entries = @($userPath -split ";" | Where-Object { $_ })
+if ($entries -notcontains $installDir)
 {
-    try
-    {
-        [Environment]::SetEnvironmentVariable("Path", "$env:Path;$installDir", [System.EnvironmentVariableTarget]::User)
-        $env:Path = "$env:Path;$installDir"
-        Write-Host "Successfully installed kmpli launcher at $installDir" -ForegroundColor Green
-        Write-Host "   Added $installDir to PATH." -ForegroundColor Green
-        Write-Host "" -ForegroundColor Green
-        Write-Host "   The binary will be automatically downloaded on first run." -ForegroundColor Cyan
-        Write-Host "   Restart your terminal and run 'kmpli --help' to get started." -ForegroundColor Yellow
-    }
-    catch
-    {
-        Write-Host "Failed to update PATH: $_" -ForegroundColor Red
-        Write-Host "   You may need to manually add $installDir to your PATH." -ForegroundColor Yellow
-        exit 1
-    }
+    [Environment]::SetEnvironmentVariable("Path", (($entries + $installDir) -join ";"), [EnvironmentVariableTarget]::User)
+    $env:Path = "$env:Path;$installDir"
+    Write-Host "Added $installDir to your user PATH. Restart your terminal to pick it up." -ForegroundColor Yellow
 }
-else
-{
-    Write-Host "Successfully installed kmpli launcher at $installDir" -ForegroundColor Green
-    Write-Host "   'kmpli' is already in PATH." -ForegroundColor Green
-    Write-Host "" -ForegroundColor Green
-    Write-Host "   The binary will be automatically downloaded on first run." -ForegroundColor Cyan
-    Write-Host "   Run 'kmpli --help' to get started." -ForegroundColor Yellow
-}
+
+Write-Host "Installed the kmpli launcher at $installDir" -ForegroundColor Green
+Write-Host ""
+Write-Host "   The binary is downloaded and checked against its release's SHA256SUMS on first run." -ForegroundColor Cyan
+Write-Host "   Run 'kmpli --help' to get started, and 'kmpli --update' to upgrade later." -ForegroundColor Cyan

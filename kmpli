@@ -1,146 +1,128 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# kmpli launcher: runs a verified kmpli release, downloading it on first use.
+#
+#   kmpli --update                  install the latest release
+#   KMPLI_VERSION=v1.8.0 kmpli ...  run that release instead of the installed one
+#   KMPLI_NO_UPDATE_CHECK=1         skip the daily check for a newer release
 
-# Kmpli launcher - auto-downloads and runs the appropriate binary for your platform
-
-set -e
+set -euo pipefail
 
 REPO="chornge/kmpli"
-CACHE_DIR="$HOME/.kmpli/bin"
+KMPLI_HOME="${KMPLI_HOME:-$HOME/.kmpli}"
+BIN_DIR="$KMPLI_HOME/bin"
+VERSION_FILE="$KMPLI_HOME/version"
+CHECK_STAMP="$KMPLI_HOME/last-update-check"
 
-# Detect OS and architecture
-OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
-ARCH="$(uname -m)"
+die() {
+  echo "kmpli: $*" >&2
+  exit 1
+}
 
-# Determine platform-specific details
-case "$OS" in
-  darwin*)
-    case "$ARCH" in
-      arm64)
-        PLATFORM_NAME="macosArm64"
-        BINARY_NAME="kmpli-macos-arm64"
-        DISPLAY_NAME="macOS ARM64 (Apple Silicon)"
-        ;;
-      x86_64)
-        PLATFORM_NAME="macosX64"
-        BINARY_NAME="kmpli-macos-x64"
-        DISPLAY_NAME="macOS x64 (Intel)"
-        ;;
-      *)
-        echo "❌ Unsupported macOS architecture: $ARCH"
-        echo "   Supported: arm64 (Apple Silicon), x86_64 (Intel)"
-        exit 1
-        ;;
-    esac
-    ;;
-  linux*)
-    case "$ARCH" in
-      aarch64|arm64)
-        # Cross-compiled from an x86_64 Linux host; Kotlin/Native ships no
-        # linux-aarch64 host compiler, so it cannot be built natively.
-        PLATFORM_NAME="linuxArm64"
-        BINARY_NAME="kmpli-linux-arm64"
-        DISPLAY_NAME="Linux ARM64"
-        ;;
-      x86_64)
-        PLATFORM_NAME="linuxX64"
-        BINARY_NAME="kmpli-linux-x64"
-        DISPLAY_NAME="Linux x64"
-        ;;
-      *)
-        echo "❌ Unsupported Linux architecture: $ARCH"
-        echo "   Supported: aarch64 (ARM64), x86_64 (x64)"
-        exit 1
-        ;;
-    esac
-    ;;
-  msys*|cygwin*|mingw*)
-    case "$ARCH" in
-      x86_64)
-        PLATFORM_NAME="mingwX64"
-        BINARY_NAME="kmpli-windows-x64.exe"
-        DISPLAY_NAME="Windows x64"
-        ;;
-      *)
-        echo "❌ Unsupported Windows architecture: $ARCH"
-        echo "   Supported: x86_64 (x64)"
-        exit 1
-        ;;
-    esac
-    ;;
-  *)
-    echo "❌ Unsupported operating system: $OS (architecture: $ARCH)"
-    echo "   Supported platforms:"
-    echo "   - macOS (x86_64, arm64)"
-    echo "   - Linux (x86_64, aarch64)"
-    echo "   - Windows (x86_64)"
-    exit 1
-    ;;
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) ASSET="kmpli-macos-arm64" ;;
+  Darwin-x86_64) ASSET="kmpli-macos-x64" ;;
+  Linux-aarch64 | Linux-arm64) ASSET="kmpli-linux-arm64" ;;
+  Linux-x86_64) ASSET="kmpli-linux-x64" ;;
+  MINGW*-x86_64 | MSYS*-x86_64 | CYGWIN*-x86_64) ASSET="kmpli-windows-x64.exe" ;;
+  *) die "unsupported platform $(uname -s) $(uname -m); kmpli runs on macOS and Linux (arm64, x86_64) and Windows (x86_64)" ;;
 esac
 
-# Check for locally built binary first (for development)
-LOCAL_BUILD_PATH="./composeApp/build/bin/$PLATFORM_NAME/releaseExecutable/kmpli.kexe"
-if [[ "$PLATFORM_NAME" == "mingwX64" ]]; then
-  LOCAL_BUILD_PATH="./composeApp/build/bin/$PLATFORM_NAME/releaseExecutable/kmpli.exe"
+is_tag() {
+  [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
+latest_tag() {
+  local tag
+  tag=$(curl -fsSL --max-time "${1:-20}" "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
+    | sed -nE 's/^[[:space:]]*"tag_name":[[:space:]]*"([^"]+)".*/\1/p' | head -1) || return 1
+  is_tag "$tag" || return 1
+  echo "$tag"
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d ' ' -f 1
+  else
+    shasum -a 256 "$1" | cut -d ' ' -f 1
+  fi
+}
+
+# Installs a release only after its binary matches the release's own SHA256SUMS.
+install_release() {
+  local tag=$1 base="https://github.com/$REPO/releases/download/$1" tmp expected actual
+  mkdir -p "$BIN_DIR"
+  tmp=$(mktemp -d "$BIN_DIR/.download.XXXXXX")
+
+  echo "Downloading kmpli $tag ($ASSET)..." >&2
+  if ! curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"; then
+    rm -rf "$tmp"
+    die "$tag publishes no SHA256SUMS, so it cannot be verified. Releases from v1.8.0 on can."
+  fi
+  if ! curl -fsSL -o "$tmp/$ASSET" "$base/$ASSET"; then
+    rm -rf "$tmp"
+    die "could not download $base/$ASSET"
+  fi
+
+  expected=$(awk -v f="$ASSET" '$2 == f || $2 == "*" f { print $1 }' "$tmp/SHA256SUMS")
+  actual=$(sha256_of "$tmp/$ASSET")
+  if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+    rm -rf "$tmp"
+    die "$ASSET from $tag does not match SHA256SUMS (expected ${expected:-no entry}, got $actual); not installed"
+  fi
+
+  chmod +x "$tmp/$ASSET"
+  mkdir -p "$BIN_DIR/$tag"
+  mv -f "$tmp/$ASSET" "$BIN_DIR/$tag/$ASSET"
+  rm -rf "$tmp"
+  # Launchers before v1.8.0 cached an unverified binary here.
+  rm -f "$BIN_DIR/$ASSET"
+  echo "Verified SHA-256 $actual" >&2
+}
+
+installed_tag() {
+  local tag
+  tag=$(cat "$VERSION_FILE" 2>/dev/null || true)
+  if is_tag "$tag"; then echo "$tag"; fi
+}
+
+if [ "$#" -eq 1 ] && [ "$1" = "--update" ]; then
+  current=$(installed_tag)
+  latest=$(latest_tag) || die "could not reach GitHub to find the latest release"
+  if [ "$current" = "$latest" ] && [ -x "$BIN_DIR/$latest/$ASSET" ]; then
+    echo "kmpli $latest is up to date."
+    exit 0
+  fi
+  install_release "$latest"
+  echo "$latest" >"$VERSION_FILE"
+  find "$BIN_DIR" -mindepth 1 -maxdepth 1 ! -name "$latest" ! -name '.download.*' -exec rm -rf {} +
+  echo "Updated kmpli ${current:-(none)} -> $latest"
+  exit 0
 fi
 
-if [ -f "$LOCAL_BUILD_PATH" ]; then
-  exec "$LOCAL_BUILD_PATH" "$@"
+record=false
+if [ -n "${KMPLI_VERSION:-}" ]; then
+  is_tag "$KMPLI_VERSION" || die "KMPLI_VERSION must look like v1.8.0, not '$KMPLI_VERSION'"
+  tag=$KMPLI_VERSION
+else
+  tag=$(installed_tag)
+  if [ -z "$tag" ]; then
+    tag=$(latest_tag) || die "could not reach GitHub to find the latest release"
+    record=true
+  fi
 fi
 
-# Check for cached binary
-CACHED_BINARY="$CACHE_DIR/$BINARY_NAME"
-if [ -f "$CACHED_BINARY" ]; then
-  exec "$CACHED_BINARY" "$@"
+binary="$BIN_DIR/$tag/$ASSET"
+[ -x "$binary" ] || install_release "$tag"
+if [ "$record" = true ]; then echo "$tag" >"$VERSION_FILE"; fi
+
+# At most once a day, and only when someone is watching stderr, so scripts and CI never wait on it.
+if [ -z "${KMPLI_VERSION:-}" ] && [ -z "${KMPLI_NO_UPDATE_CHECK:-}" ] && [ -t 2 ] \
+  && [[ " $* " != *" --offline "* ]] && [ -z "$(find "$CHECK_STAMP" -mtime -1 2>/dev/null)" ]; then
+  touch "$CHECK_STAMP" 2>/dev/null || true
+  latest=$(latest_tag 3) || latest=""
+  if [ -n "$latest" ] && [ "$latest" != "$tag" ]; then
+    echo "kmpli $latest is available (this is $tag). Run 'kmpli --update' to install it." >&2
+  fi
 fi
 
-# Download binary from GitHub releases
-echo "🔍 Detecting platform: $DISPLAY_NAME"
-echo "📦 Downloading kmpli binary..."
-
-# Create cache directory
-mkdir -p "$CACHE_DIR"
-
-# Get the latest release tag
-LATEST_TAG=$(curl -s "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
-
-if [ -z "$LATEST_TAG" ]; then
-  echo "❌ Failed to fetch latest release information"
-  echo "   Please check your internet connection or visit:"
-  echo "   https://github.com/$REPO/releases"
-  exit 1
-fi
-
-# Validate tag format (prevents command injection)
-if [[ ! "$LATEST_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "❌ Invalid release tag format: $LATEST_TAG"
-  echo "   Expected format: vX.Y.Z (e.g., v1.2.6)"
-  exit 1
-fi
-
-echo "📥 Downloading version $LATEST_TAG..."
-
-# Download the binary
-DOWNLOAD_URL="https://github.com/$REPO/releases/download/$LATEST_TAG/$BINARY_NAME"
-TEMP_FILE="$CACHE_DIR/$BINARY_NAME.tmp"
-
-if ! curl -L -f -o "$TEMP_FILE" "$DOWNLOAD_URL" 2>/dev/null; then
-  echo "❌ Failed to download binary from:"
-  echo "   $DOWNLOAD_URL"
-  echo ""
-  echo "   This might mean:"
-  echo "   1. No release exists for your platform ($DISPLAY_NAME)"
-  echo "   2. You need to build from source:"
-  echo "      ./gradlew build"
-  echo "      bash install.sh"
-  exit 1
-fi
-
-# Make it executable and move to final location
-chmod +x "$TEMP_FILE"
-mv "$TEMP_FILE" "$CACHED_BINARY"
-
-echo "✅ Successfully downloaded kmpli"
-echo ""
-
-# Execute the binary
-exec "$CACHED_BINARY" "$@"
+exec "$binary" "$@"
