@@ -293,6 +293,17 @@ class InstallerTest {
         assertTrue(fs.list(output).isEmpty(), "neither the project nor staging may remain: ${fs.list(output)}")
     }
 
+    // system() returns a wait status: git's exit code 128 arrives as 32768.
+    @Test
+    fun aWaitStatusIsReadAsTheCommandsExitCode() {
+        assertEquals(0, exitCode(0, windows = false))
+        assertEquals(1, exitCode(256, windows = false))
+        assertEquals(128, exitCode(32768, windows = false))
+        assertEquals(130, exitCode(2, windows = false))
+        assertEquals(-1, exitCode(-1, windows = false))
+        assertEquals(128, exitCode(128, windows = true))
+    }
+
     @Test
     fun withoutGitTheShellIsNeverUsed() {
         val shell = RecordingShell()

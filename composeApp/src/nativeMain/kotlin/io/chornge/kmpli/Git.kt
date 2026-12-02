@@ -30,12 +30,28 @@ internal object SystemShell : CommandRunner {
         }
         if (previous == null || chdir(directory) != 0) return -1
         return try {
-            system(command).also(NativeInterrupts::commandFinished)
+            exitCode(system(command).also(NativeInterrupts::commandFinished), isWindows())
         } finally {
             chdir(previous)
         }
     }
 }
+
+/**
+ * The exit code in what `system()` returned. On Windows that is the code itself; elsewhere it is a
+ * wait status, with the code in its second byte, or the signal that ended the command, which shells
+ * report as 128 plus the signal.
+ */
+internal fun exitCode(status: Int, windows: Boolean): Int = when {
+    windows || status == -1 -> status
+    status and SIGNAL_MASK == 0 -> (status shr BYTE_BITS) and BYTE_MASK
+    else -> SIGNALED_BASE + (status and SIGNAL_MASK)
+}
+
+private const val SIGNAL_MASK = 0x7f
+private const val BYTE_MASK = 0xff
+private const val BYTE_BITS = 8
+private const val SIGNALED_BASE = 128
 
 internal class Git(private val shell: CommandRunner = SystemShell) {
 
