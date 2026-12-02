@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A project name that becomes a Java or Kotlin keyword as its Compose resource package, such as
+  `Class` (package `class`) or `In`, generated an app template, or a Compose UI from `--platforms`,
+  whose `import class.shared.generated.resources.Res` does not compile. Such a name is now refused
+  for those projects with exit code 2 and the reason. The library template and server-only
+  projects, which have no Compose resources, still accept it
+- In the wizard, `q` or Esc at the iOS or Web UI choice picked Compose and turned the platform on,
+  though the hint says `q` quits. It now quits, as at every other choice
+- When a `--git` step failed, the message gave the raw status from `system()` as the exit code,
+  such as 32768 for git's 128. It now gives the exit code
+- A failed run removed its staging directory but left the `--output` directories it had created.
+  Those are removed too now, so a failed run leaves nothing behind, as the README says
+- `--output=~/dev` created a directory named `~`, since a shell expands `~` only at the start of a
+  word. A leading `~` now means the home directory
+- The wizard took `back` at the project name as "go back", so a project could not be named Back
+  there. The way back is now `<`, which no project name or package ID can start with
+
+### Changed
+
+- The README says `--git` needs git's `user.name` and `user.email`, and that the Docker image has
+  no `git`, so `--git` is refused there
+- The 1.8.0 notes say its command-line changes called for a major version
+
 ## [1.8.1] - 2026-12-01
 
 Fixes four problems an audit of v1.8.0 found. Worth upgrading if you use `--force`, interrupt
