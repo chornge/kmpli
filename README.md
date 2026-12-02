@@ -98,7 +98,7 @@ OpenSSL or unzip has to be installed to run it. What it does need:
   Windows read theirs from the OS and need nothing.
 - **`curl`, for the installer and launcher only.** The launcher downloads the binary with it.
   macOS and Windows 10+ ship curl already.
-- **`git`, for `--git` only.**
+- **`git`, for `--git` only**, with `user.name` and `user.email` set, since it commits.
 
 macOS and Windows need nothing installed. On Debian or Ubuntu:
 
@@ -139,6 +139,8 @@ docker run --rm -v "$PWD:/out" --user "$(id -u):$(id -g)" \
 `-v "$PWD:/out"` is where the project lands, because generation writes to the working directory
 and `/out` is the image's. `--user` makes the result yours: everything in a container runs 
 as root otherwise, so the project would arrive root-owned.
+
+The image has no `git`, so `--git` is refused there; run `git init` on the host instead.
 
 The entrypoint is `kmpli` itself, so flags pass straight through and `--help` works as usual.
 For the wizard, attach a terminal and pass no arguments:
