@@ -46,7 +46,8 @@ class TuiWizard(
 
         private const val BACK_OPTION = "← Back"
         private const val DONE_OPTION = "✓ Done"
-        private const val BACK_WORD = "back"
+        // No project name or package ID can start with it, so it never stands for one.
+        private const val BACK_WORD = "<"
 
         internal fun platformLabel(id: String, chosen: Map<String, String?>): String {
             val check = if (id in chosen) brightGreen("✓") else gray("○")
@@ -201,7 +202,7 @@ class TuiWizard(
         while (result == null) {
             val answer = input.ask(label, default)
             val value = answer?.trim()?.ifEmpty { default }
-            val goBack = value.equals(BACK_WORD, ignoreCase = true)
+            val goBack = value == BACK_WORD
             val error = value?.takeUnless { goBack }?.let(problem)
             result = when {
                 value == null -> NavResult.Cancel

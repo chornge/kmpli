@@ -56,7 +56,7 @@ class TuiWizardFlowTest {
 
     @Test
     fun theDefaultPackageIdFollowsANameChangedOnTheWayBack() {
-        val result = run("1", "3", "First", "back", "Second", "", "1").result
+        val result = run("1", "3", "First", "<", "Second", "", "1").result
         assertEquals("Second", result?.name)
         assertEquals("org.cmp.second", result?.packageId)
     }
@@ -64,19 +64,19 @@ class TuiWizardFlowTest {
     @Test
     fun anAcceptedDefaultPackageIdFollowsARenameFromTheSummary() {
         // Accept the suggested ID, then go back from the summary to the name and change it.
-        val result = run("1", "3", "First", "", "2", "back", "Second", "", "1").result
+        val result = run("1", "3", "First", "", "2", "<", "Second", "", "1").result
         assertEquals("org.cmp.second", result?.packageId)
     }
 
     @Test
     fun aTypedPackageIdSurvivesARename() {
-        val result = run("1", "3", "First", "com.acme.mine", "2", "back", "Second", "", "1").result
+        val result = run("1", "3", "First", "com.acme.mine", "2", "<", "Second", "", "1").result
         assertEquals("com.acme.mine", result?.packageId)
     }
 
     @Test
-    fun typingBackReturnsToTheTemplateChoice() {
-        val run = run("1", "3", "back", "1", "MyApp", "com.acme.app", "1")
+    fun typingTheBackSignReturnsToTheTemplateChoice() {
+        val run = run("1", "3", "<", "1", "MyApp", "com.acme.app", "1")
         assertEquals(Template.SharedUi, run.result.template)
         assertTrue(run.output.split("Pick a template").size > 2, "the template prompt should reappear")
     }
@@ -126,6 +126,11 @@ class TuiWizardFlowTest {
         val run = run("1", "1", "Class", "MyApp", "com.acme.app", "1")
         assertEquals("MyApp", run.result?.name)
         assertTrue(run.output.contains("keyword"), run.output)
+    }
+
+    @Test
+    fun aProjectCanBeNamedBack() {
+        assertEquals("Back", run("1", "3", "Back", "com.acme.app", "1").result?.name)
     }
 
     @Test
