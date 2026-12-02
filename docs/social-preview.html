@@ -1,0 +1,93 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --pill: #161b22;
+    --accent: #56d4dd;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; background: var(--bg); }
+  body { position: relative; font-family: -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif; color: var(--fg); }
+  .abs { position: absolute; }
+  .mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; }
+
+  #glow { inset: 0; background:
+    radial-gradient(440px 300px at 900px 250px, rgba(86, 212, 221, .13), transparent 70%),
+    radial-gradient(380px 260px at 1020px 470px, rgba(86, 212, 221, .07), transparent 70%),
+    radial-gradient(520px 360px at 160px 640px, rgba(86, 212, 221, .05), transparent 70%); }
+  #dots { inset: 0; background-image: radial-gradient(rgba(240, 246, 252, .07) 1px, transparent 1.3px); background-size: 22px 22px;
+    -webkit-mask-image: radial-gradient(560px 380px at 910px 330px, #000 25%, transparent 78%); }
+
+  #text { left: 88px; top: 0; bottom: 0; width: 500px; display: flex; flex-direction: column; justify-content: center; }
+  #word { font-size: 148px; font-weight: 800; letter-spacing: -.045em; line-height: .9;
+    color: var(--accent); padding-bottom: 14px; }
+  #say { font-size: 21px; font-style: italic; color: var(--muted); margin-top: 6px; white-space: nowrap; }
+  #pitch { font-size: 30px; font-weight: 600; line-height: 1.22; letter-spacing: -.01em; margin-top: 30px; }
+  #chips { display: flex; gap: 10px; margin-top: 30px; }
+  .chip { padding: 7px 14px; border-radius: 999px; font-size: 17px; font-weight: 500; color: #c9d1d9;
+    background: var(--pill); box-shadow: 0 0 0 1px var(--line); white-space: nowrap; }
+
+  .window { border-radius: 14px; background: #161b22; box-shadow: 0 0 0 1px var(--line), 0 30px 60px -24px rgba(0, 0, 0, .75); overflow: hidden; }
+  .bar { height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid #21262d; background: #11161d; }
+  .bar i { width: 11px; height: 11px; border-radius: 50%; display: block; background: #30363d; }
+  .bar span { margin-left: 10px; font-size: 12.5px; color: var(--muted); }
+
+  #term { left: 604px; top: 100px; width: 590px; height: 218px; }
+  #term pre { padding: 18px 20px; font-size: 15px; line-height: 1.62; color: #e6edf3; white-space: pre; }
+  .p { color: #3fb950; } .flag { color: #79c0ff; } .str { color: #a5d6ff; } .dim { color: var(--muted); } .cmd { font-weight: 700; }
+  .caret { display: inline-block; width: 9px; height: 17px; vertical-align: -3px; background: #e6edf3; }
+
+  #tree { left: 760px; top: 352px; width: 434px; height: 196px; }
+  #tree .rows { padding: 14px 20px 0 20px; }
+  .r { height: 29px; display: flex; align-items: center; font-size: 15px; }
+  .r .n { width: 150px; color: #e6edf3; }
+  .r .d { color: var(--muted); font-family: -apple-system, "SF Pro Text", system-ui, sans-serif; font-size: 14.5px; }
+  .r .dot { width: 8px; height: 8px; border-radius: 50%; margin-right: 10px; flex: none; }
+  .root { font-weight: 700; padding-left: 0; }
+  .kid { padding-left: 22px; }
+</style>
+</head>
+<body>
+  <div id="glow" class="abs"></div>
+  <div id="dots" class="abs"></div>
+
+  <div id="text" class="abs">
+    <div id="word">kmpli</div>
+    <div id="say">Pronounced &ldquo;comply&rdquo;</div>
+    <div id="pitch">Kotlin and Compose Multiplatform<br>projects, from your terminal.</div>
+    <div id="chips"><span class="chip">Native binary</span><span class="chip">No JVM</span><span class="chip">Runs in CI</span></div>
+  </div>
+
+  <div id="term" class="window abs">
+    <div class="bar"><i></i><i></i><i></i><span class="mono">~/code</span></div>
+<pre class="mono"><span class="p">$</span> <span class="cmd">kmpli</span> <span class="flag">--name</span>=<span class="str">"MyApp"</span> <span class="flag">--pid</span>=<span class="str">"com.acme.myapp"</span> \
+    <span class="flag">--platforms</span>=<span class="str">"android,ios(swiftui),desktop"</span>
+<span class="dim">Generating MyApp for android (compose), ios (swiftui),
+desktop (compose) with Gradle</span>
+Created /Users/dev/code/MyApp
+<span class="p">$</span> <span class="caret"></span></pre>
+  </div>
+
+  <svg class="abs" width="1280" height="640" style="left:0;top:0">
+    <defs>
+      <filter id="soft" x="-50%" y="-20%" width="200%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
+    </defs>
+    <path d="M 680 318 C 680 366, 700 386, 760 386" fill="none" stroke="#56d4dd" stroke-width="8" opacity=".3" filter="url(#soft)"/>
+    <path d="M 680 318 C 680 366, 700 386, 760 386" fill="none" stroke="#56d4dd" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="680" cy="318" r="4" fill="#56d4dd"/><circle cx="760" cy="386" r="4" fill="#56d4dd"/>
+  </svg>
+
+  <div id="tree" class="window abs">
+    <div class="rows mono">
+      <div class="r root"><span class="n">MyApp/</span></div>
+      <div class="r kid"><span class="dot" style="background:var(--accent)"></span><span class="n">androidApp/</span><span class="d">Android</span></div>
+      <div class="r kid"><span class="dot" style="background:var(--accent)"></span><span class="n">iosApp/</span><span class="d">iOS, SwiftUI</span></div>
+      <div class="r kid"><span class="dot" style="background:var(--accent)"></span><span class="n">desktopApp/</span><span class="d">Desktop</span></div>
+      <div class="r kid"><span class="dot" style="background:var(--accent)"></span><span class="n">sharedUI/</span><span class="d">Compose Multiplatform</span></div>
+      <div class="r kid"><span class="dot" style="background:var(--accent)"></span><span class="n">sharedLogic/</span><span class="d">Kotlin Multiplatform</span></div>
+    </div>
+  </div>
+</body>
+</html>
