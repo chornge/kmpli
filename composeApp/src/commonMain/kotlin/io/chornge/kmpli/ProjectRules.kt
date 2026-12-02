@@ -71,6 +71,25 @@ object ProjectRules {
         else -> null
     }
 
+    /**
+     * Why [name] cannot be used for a project with Compose resources, or null when it can. Their
+     * package comes from the name, and `import class.shared.generated.resources.Res` does not
+     * compile.
+     */
+    fun resourcePackageError(name: String, source: ProjectSource): String? {
+        val usesResources = when (source) {
+            is ProjectSource.FromTemplate -> source.template.upstream.resourcePackage != null
+            is ProjectSource.FromPlatforms -> source.platforms.any { it.ui == "compose" }
+        }
+        val resourcePackage = ProjectIdentity.resourcePackageOf(name)
+        return if (usesResources && resourcePackage in RESERVED_SEGMENTS) {
+            "'$name' would put the project's Compose resources in package '$resourcePackage', " +
+                "a Java or Kotlin keyword, which does not compile. Choose another name"
+        } else {
+            null
+        }
+    }
+
     private fun surroundingWhitespaceError(name: String): String {
         val trimmed = name.trim()
         val hint = if (nameError(trimmed) == null) " Did you mean '$trimmed'?" else ""

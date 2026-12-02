@@ -46,7 +46,8 @@ class TuiWizard(
 
         private const val BACK_OPTION = "← Back"
         private const val DONE_OPTION = "✓ Done"
-        private const val BACK_WORD = "back"
+        // No project name or package ID can start with it, so it never stands for one.
+        private const val BACK_WORD = "<"
 
         internal fun platformLabel(id: String, chosen: Map<String, String?>): String {
             val check = if (id in chosen) brightGreen("✓") else gray("○")
@@ -158,19 +159,25 @@ class TuiWizard(
                 }
                 index == done -> NavResult.Next(ids.filter { it in chosen }.map { PlatformConfig(it, chosen[it]) })
                 ids[index] in chosen -> null.also { chosen.remove(ids[index]) }
-                else -> null.also { chosen[ids[index]] = promptUi(ids[index]) }
+                else -> NavResult.Cancel.takeUnless { pickUi(ids[index], chosen) }
             }
         }
         return result
     }
 
-    private fun promptUi(platformId: String): String? {
+    /** Turns [platformId] on with the UI the user picks, or returns false if they quit instead. */
+    private fun pickUi(platformId: String, chosen: MutableMap<String, String?>): Boolean {
         val options = ProjectRules.UI_OPTIONS.getValue(platformId)
-        if (options.size < 2) return options.firstOrNull()
-        terminal.println()
-        terminal.println(bold("  ${PLATFORM_NAMES.getValue(platformId)} UI framework"))
-        terminal.println()
-        return options[input.choose(options.map { UI_LABELS[it] ?: it }) ?: 0]
+        val index = if (options.size < 2) {
+            0
+        } else {
+            terminal.println()
+            terminal.println(bold("  ${PLATFORM_NAMES.getValue(platformId)} UI framework"))
+            terminal.println()
+            input.choose(options.map { UI_LABELS[it] ?: it }) ?: return false
+        }
+        chosen[platformId] = options.getOrNull(index)
+        return true
     }
 
     private fun promptProjectName(): NavResult<String> {
@@ -179,7 +186,9 @@ class TuiWizard(
         terminal.println(muted("  Type '$BACK_WORD' to go back"))
         terminal.println()
         return promptText("Project name", resolvedName) { name ->
-            ProjectRules.nameError(name) ?: "'$name' already exists in this directory".takeIf { targetExists(name) }
+            ProjectRules.nameError(name)
+                ?: ProjectRules.resourcePackageError(name, request().source)
+                ?: "'$name' already exists in this directory".takeIf { targetExists(name) }
         }
     }
 
@@ -193,7 +202,7 @@ class TuiWizard(
         while (result == null) {
             val answer = input.ask(label, default)
             val value = answer?.trim()?.ifEmpty { default }
-            val goBack = value.equals(BACK_WORD, ignoreCase = true)
+            val goBack = value == BACK_WORD
             val error = value?.takeUnless { goBack }?.let(problem)
             result = when {
                 value == null -> NavResult.Cancel

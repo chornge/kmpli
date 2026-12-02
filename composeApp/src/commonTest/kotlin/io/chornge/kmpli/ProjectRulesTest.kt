@@ -50,6 +50,26 @@ class ProjectRulesTest {
         }
     }
 
+    // The resource package comes from the name, so `import class.shared.generated.resources.Res`.
+    @Test
+    fun names_cannotMakeAKeywordTheResourcePackageOfAComposeProject() {
+        val appTemplate = ProjectSource.FromTemplate(Template.SharedUi)
+        val composeUi = ProjectSource.FromPlatforms(listOf(PlatformConfig("android", "compose")))
+        for (name in listOf("Class", "In", "Is", "Object", "Package", "Fun")) {
+            assertTrue(ProjectRules.resourcePackageError(name, appTemplate)!!.contains("keyword"), name)
+            assertTrue(ProjectRules.resourcePackageError(name, composeUi)!!.contains("keyword"), name)
+        }
+        assertNull(ProjectRules.resourcePackageError("My Class", appTemplate))
+    }
+
+    @Test
+    fun names_mayBeKeywordsWhereNothingUsesComposeResources() {
+        val library = ProjectSource.FromTemplate(Template.Library)
+        val serverOnly = ProjectSource.FromPlatforms(listOf(PlatformConfig("server", null)))
+        assertNull(ProjectRules.resourcePackageError("Object", library))
+        assertNull(ProjectRules.resourcePackageError("Object", serverOnly))
+    }
+
     @Test
     fun names_haveALengthLimitAndCannotBeEmpty() {
         assertNotNull(ProjectRules.nameError(""))

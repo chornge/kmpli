@@ -3,11 +3,13 @@ package io.chornge.kmpli
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.convert
+import kotlinx.cinterop.toKString
 import okio.FileSystem
 import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
 import platform.posix.chmod
+import platform.posix.getenv
 import platform.posix.getpid
 import kotlin.random.Random
 
@@ -19,11 +21,12 @@ private val PROJECT_FILES = listOf("settings.gradle.kts", "settings.gradle", "pr
 internal class Installer(
     private val fileSystem: FileSystem = FileSystem.SYSTEM,
     private val git: Git = Git(),
-    private val interrupts: Interrupts = NativeInterrupts()
+    private val interrupts: Interrupts = NativeInterrupts(),
+    private val home: String? = homeDirectory()
 ) {
 
     fun existingTarget(outputDir: String, directoryName: String): Path? {
-        val target = outputDir.toPath() / directoryName
+        val target = expandHome(outputDir, home).toPath() / directoryName
         return target.takeIf { fileSystem.metadataOrNull(it) != null }
     }
 
@@ -33,28 +36,37 @@ internal class Installer(
      * often on another, so staging there would turn the final step into a copy.
      */
     fun install(archive: ByteArray, plan: InstallPlan): Path {
-        val outputDir = plan.outputDir.toPath()
+        val outputDir = expandHome(plan.outputDir, home).toPath()
+        val created = generateSequence(outputDir) { it.parent }
+            .takeWhile { fileSystem.metadataOrNull(it) == null }
+            .toList()
         fileSystem.createDirectories(outputDir)
         val target = outputDir / plan.directoryName
-        ensureAvailable(target, plan.force)
-
-        val staging = outputDir / ".kmpli-${getpid()}-${Random.nextInt(0, Int.MAX_VALUE)}"
-        interrupts.staging {
-            fileSystem.createDirectory(staging, mustCreate = true)
-            try {
-                val unpacked = staging / "unpacked"
-                Zip.extract(archive, unpacked, fileSystem)
-                interrupts.stopIfInterrupted()
-                val project = singleTopLevelDirectory(unpacked)
-                applyRewrite(project, plan.rewrite)
-                interrupts.stopIfInterrupted()
-                if (plan.git) git.commitEverything(fileSystem.canonicalize(project))
-                interrupts.stopIfInterrupted()
-                ensureAvailable(target, plan.force)
-                moveIntoPlace(project, target, staging / "replaced")
-            } finally {
-                runCatching { deleteTree(staging) }
+        var installed = false
+        try {
+            ensureAvailable(target, plan.force)
+            val staging = outputDir / ".kmpli-${getpid()}-${Random.nextInt(0, Int.MAX_VALUE)}"
+            interrupts.staging {
+                fileSystem.createDirectory(staging, mustCreate = true)
+                try {
+                    val unpacked = staging / "unpacked"
+                    Zip.extract(archive, unpacked, fileSystem)
+                    interrupts.stopIfInterrupted()
+                    val project = singleTopLevelDirectory(unpacked)
+                    applyRewrite(project, plan.rewrite)
+                    interrupts.stopIfInterrupted()
+                    if (plan.git) git.commitEverything(fileSystem.canonicalize(project))
+                    interrupts.stopIfInterrupted()
+                    ensureAvailable(target, plan.force)
+                    moveIntoPlace(project, target, staging / "replaced")
+                } finally {
+                    runCatching { deleteTree(staging) }
+                }
             }
+            installed = true
+        } finally {
+            // Innermost first; each is empty by now, since staging is already gone.
+            if (!installed) created.forEach { runCatching { fileSystem.delete(it, mustExist = false) } }
         }
         return fileSystem.canonicalize(target)
     }
@@ -223,3 +235,18 @@ internal class Installer(
         fileSystem.delete(parked)
     }
 }
+
+/**
+ * Shells expand `~` only at the start of a word, so `--output=~/dev` arrives as typed. It means the
+ * home directory either way.
+ */
+internal fun expandHome(dir: String, home: String?): String = when {
+    home == null -> dir
+    dir == "~" -> home
+    dir.startsWith("~/") || dir.startsWith("~\\") -> home + dir.substring(1)
+    else -> dir
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun homeDirectory(): String? =
+    listOf("HOME", "USERPROFILE").firstNotNullOfOrNull { getenv(it)?.toKString()?.takeIf(String::isNotEmpty) }

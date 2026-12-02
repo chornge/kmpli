@@ -2,6 +2,7 @@ package io.chornge.kmpli
 
 import kotlinx.cinterop.convert
 import okio.Path
+import okio.Path.Companion.toPath
 import platform.posix.SIGINT
 import platform.posix.SIGTERM
 import platform.posix.chmod
@@ -191,6 +192,25 @@ class InstallerTest {
     }
 
     @Test
+    fun aFailedGenerationRemovesTheOutputDirectoriesItMade() {
+        val parent = freshTempDir("install-fail-mkdir")
+        val corrupt = archive.copyOf(archive.size - 10)
+
+        assertFailsWith<GenerationException> { installer.install(corrupt, plan(parent / "new" / "deeper")) }
+
+        assertTrue(fs.list(parent).isEmpty(), "the directories made for this run must go: ${fs.list(parent)}")
+    }
+
+    @Test
+    fun aTildeInTheOutputDirectoryMeansHome() {
+        val home = freshTempDir("install-home")
+
+        val path = Installer(home = home.toString()).install(archive, plan("~/projects".toPath()))
+
+        assertEquals(fs.canonicalize(home / "projects" / "MyApp"), path)
+    }
+
+    @Test
     fun aFailedForcedGenerationKeepsTheOriginal() {
         val output = freshTempDir("install-fail-force")
         (output / "MyApp/settings.gradle.kts").writeText("")
@@ -291,6 +311,17 @@ class InstallerTest {
 
         assertTrue(message.contains("git commit") && message.contains("nothing was created"), message)
         assertTrue(fs.list(output).isEmpty(), "neither the project nor staging may remain: ${fs.list(output)}")
+    }
+
+    // system() returns a wait status: git's exit code 128 arrives as 32768.
+    @Test
+    fun aWaitStatusIsReadAsTheCommandsExitCode() {
+        assertEquals(0, exitCode(0, windows = false))
+        assertEquals(1, exitCode(256, windows = false))
+        assertEquals(128, exitCode(32768, windows = false))
+        assertEquals(130, exitCode(2, windows = false))
+        assertEquals(-1, exitCode(-1, windows = false))
+        assertEquals(128, exitCode(128, windows = true))
     }
 
     @Test
