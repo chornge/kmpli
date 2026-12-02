@@ -55,6 +55,7 @@ class Kmpli(
     }
 
     private suspend fun generate(request: ProjectRequest) {
+        ProjectRules.resourcePackageError(request.name, request.source)?.let(::invalidInput)
         io.existingTarget(request.outputDir, request.name)?.let { existing ->
             if (!request.force) {
                 generationFailed(

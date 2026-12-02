@@ -122,6 +122,13 @@ class TuiWizardFlowTest {
     }
 
     @Test
+    fun aKeywordNameForAnAppTemplateIsAskedAgain() {
+        val run = run("1", "1", "Class", "MyApp", "com.acme.app", "1")
+        assertEquals("MyApp", run.result?.name)
+        assertTrue(run.output.contains("keyword"), run.output)
+    }
+
+    @Test
     fun qCancelsDeliberately() {
         val run = run("q")
         assertNull(run.result)

@@ -19,10 +19,14 @@ data class InstallPlan(
 class ProjectIdentity(val name: String, val packageId: String) {
     val rootProjectName: String = name.replace(" ", "")
 
-    // Compose Multiplatform derives the Res class package from the root project name this way.
-    val resourcePackage: String = rootProjectName.lowercase().replace('-', '_')
+    val resourcePackage: String = resourcePackageOf(name)
 
     val bundleId: String = sanitizeBundleId("$packageId.$rootProjectName")
+
+    companion object {
+        // Compose Multiplatform derives the Res class package from the root project name this way.
+        fun resourcePackageOf(name: String): String = name.replace(" ", "").lowercase().replace('-', '_')
+    }
 }
 
 private val URL = Regex("""https?://[^\s"'<>()\[\]{}`]+""")

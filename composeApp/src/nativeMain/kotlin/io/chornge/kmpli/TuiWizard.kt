@@ -179,7 +179,9 @@ class TuiWizard(
         terminal.println(muted("  Type '$BACK_WORD' to go back"))
         terminal.println()
         return promptText("Project name", resolvedName) { name ->
-            ProjectRules.nameError(name) ?: "'$name' already exists in this directory".takeIf { targetExists(name) }
+            ProjectRules.nameError(name)
+                ?: ProjectRules.resourcePackageError(name, request().source)
+                ?: "'$name' already exists in this directory".takeIf { targetExists(name) }
         }
     }
 
