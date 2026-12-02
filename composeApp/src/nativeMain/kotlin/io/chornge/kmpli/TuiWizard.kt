@@ -158,19 +158,25 @@ class TuiWizard(
                 }
                 index == done -> NavResult.Next(ids.filter { it in chosen }.map { PlatformConfig(it, chosen[it]) })
                 ids[index] in chosen -> null.also { chosen.remove(ids[index]) }
-                else -> null.also { chosen[ids[index]] = promptUi(ids[index]) }
+                else -> NavResult.Cancel.takeUnless { pickUi(ids[index], chosen) }
             }
         }
         return result
     }
 
-    private fun promptUi(platformId: String): String? {
+    /** Turns [platformId] on with the UI the user picks, or returns false if they quit instead. */
+    private fun pickUi(platformId: String, chosen: MutableMap<String, String?>): Boolean {
         val options = ProjectRules.UI_OPTIONS.getValue(platformId)
-        if (options.size < 2) return options.firstOrNull()
-        terminal.println()
-        terminal.println(bold("  ${PLATFORM_NAMES.getValue(platformId)} UI framework"))
-        terminal.println()
-        return options[input.choose(options.map { UI_LABELS[it] ?: it }) ?: 0]
+        val index = if (options.size < 2) {
+            0
+        } else {
+            terminal.println()
+            terminal.println(bold("  ${PLATFORM_NAMES.getValue(platformId)} UI framework"))
+            terminal.println()
+            input.choose(options.map { UI_LABELS[it] ?: it }) ?: return false
+        }
+        chosen[platformId] = options.getOrNull(index)
+        return true
     }
 
     private fun promptProjectName(): NavResult<String> {

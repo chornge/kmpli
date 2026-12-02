@@ -174,6 +174,14 @@ class TuiWizardFlowTest {
         assertTrue(run.output.contains("Select at least one platform"), run.output)
     }
 
+    // q used to pick the first UI and turn the platform on, though the hint says it quits.
+    @Test
+    fun qInTheUiChoiceQuitsLikeEverywhereElse() {
+        val run = run("2", "2", "2", "q")
+        assertNull(run.result)
+        assertFalse(run.exhausted, "quitting is a choice, not missing input")
+    }
+
     @Test
     fun serverNeedsNoUiChoice() {
         val result = run("2", "5", "6", "MyApp", "com.acme.app", "1", "1", "1").result
