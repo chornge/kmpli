@@ -2,6 +2,7 @@ package io.chornge.kmpli
 
 import kotlinx.cinterop.convert
 import okio.Path
+import okio.Path.Companion.toPath
 import platform.posix.SIGINT
 import platform.posix.SIGTERM
 import platform.posix.chmod
@@ -198,6 +199,15 @@ class InstallerTest {
         assertFailsWith<GenerationException> { installer.install(corrupt, plan(parent / "new" / "deeper")) }
 
         assertTrue(fs.list(parent).isEmpty(), "the directories made for this run must go: ${fs.list(parent)}")
+    }
+
+    @Test
+    fun aTildeInTheOutputDirectoryMeansHome() {
+        val home = freshTempDir("install-home")
+
+        val path = Installer(home = home.toString()).install(archive, plan("~/projects".toPath()))
+
+        assertEquals(fs.canonicalize(home / "projects" / "MyApp"), path)
     }
 
     @Test
