@@ -5,7 +5,7 @@
 <style>
   :root {
     --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --pill: #161b22;
-    --g1: #7f52ff; --g2: #c711e1; --g3: #e44857;
+    --accent: #56d4dd;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 1280px; height: 640px; overflow: hidden; background: var(--bg); }
@@ -14,16 +14,15 @@
   .mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; }
 
   #glow { inset: 0; background:
-    radial-gradient(440px 300px at 900px 250px, rgba(127, 82, 255, .20), transparent 70%),
-    radial-gradient(380px 260px at 1020px 470px, rgba(228, 72, 87, .10), transparent 70%),
-    radial-gradient(520px 360px at 160px 640px, rgba(199, 17, 225, .07), transparent 70%); }
+    radial-gradient(440px 300px at 900px 250px, rgba(86, 212, 221, .13), transparent 70%),
+    radial-gradient(380px 260px at 1020px 470px, rgba(86, 212, 221, .07), transparent 70%),
+    radial-gradient(520px 360px at 160px 640px, rgba(86, 212, 221, .05), transparent 70%); }
   #dots { inset: 0; background-image: radial-gradient(rgba(240, 246, 252, .07) 1px, transparent 1.3px); background-size: 22px 22px;
     -webkit-mask-image: radial-gradient(560px 380px at 910px 330px, #000 25%, transparent 78%); }
 
   #text { left: 88px; top: 0; bottom: 0; width: 500px; display: flex; flex-direction: column; justify-content: center; }
   #word { font-size: 148px; font-weight: 800; letter-spacing: -.045em; line-height: .9;
-    background: linear-gradient(90deg, var(--g1), var(--g2) 58%, var(--g3)); -webkit-background-clip: text; color: transparent;
-    padding-bottom: 14px; }
+    color: var(--accent); padding-bottom: 14px; }
   #say { font-size: 21px; font-style: italic; color: var(--muted); margin-top: 6px; white-space: nowrap; }
   #pitch { font-size: 30px; font-weight: 600; line-height: 1.22; letter-spacing: -.01em; margin-top: 30px; }
   #chips { display: flex; gap: 10px; margin-top: 30px; }
@@ -73,24 +72,21 @@ Created /Users/dev/code/MyApp
 
   <svg class="abs" width="1280" height="640" style="left:0;top:0">
     <defs>
-      <linearGradient id="flow" x1="0" y1="318" x2="0" y2="392" gradientUnits="userSpaceOnUse">
-        <stop offset="0" stop-color="#7f52ff"/><stop offset=".58" stop-color="#c711e1"/><stop offset="1" stop-color="#e44857"/>
-      </linearGradient>
       <filter id="soft" x="-50%" y="-20%" width="200%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
     </defs>
-    <path d="M 680 318 C 680 366, 700 386, 760 386" fill="none" stroke="url(#flow)" stroke-width="8" opacity=".35" filter="url(#soft)"/>
-    <path d="M 680 318 C 680 366, 700 386, 760 386" fill="none" stroke="url(#flow)" stroke-width="3" stroke-linecap="round"/>
-    <circle cx="680" cy="318" r="4" fill="#7f52ff"/><circle cx="760" cy="386" r="4" fill="#e44857"/>
+    <path d="M 680 318 C 680 366, 700 386, 760 386" fill="none" stroke="#56d4dd" stroke-width="8" opacity=".3" filter="url(#soft)"/>
+    <path d="M 680 318 C 680 366, 700 386, 760 386" fill="none" stroke="#56d4dd" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="680" cy="318" r="4" fill="#56d4dd"/><circle cx="760" cy="386" r="4" fill="#56d4dd"/>
   </svg>
 
   <div id="tree" class="window abs">
     <div class="rows mono">
       <div class="r root"><span class="n">MyApp/</span></div>
-      <div class="r kid"><span class="dot" style="background:#3ddc84"></span><span class="n">androidApp/</span><span class="d">Android</span></div>
-      <div class="r kid"><span class="dot" style="background:#79c0ff"></span><span class="n">iosApp/</span><span class="d">iOS, SwiftUI</span></div>
-      <div class="r kid"><span class="dot" style="background:#e3b341"></span><span class="n">desktopApp/</span><span class="d">Desktop</span></div>
-      <div class="r kid"><span class="dot" style="background:linear-gradient(135deg,#7f52ff,#e44857)"></span><span class="n">sharedUI/</span><span class="d">Compose Multiplatform</span></div>
-      <div class="r kid"><span class="dot" style="background:linear-gradient(135deg,#7f52ff,#c711e1)"></span><span class="n">sharedLogic/</span><span class="d">Kotlin Multiplatform</span></div>
+      <div class="r kid"><span class="dot" style="background:var(--accent)"></span><span class="n">androidApp/</span><span class="d">Android</span></div>
+      <div class="r kid"><span class="dot" style="background:var(--accent)"></span><span class="n">iosApp/</span><span class="d">iOS, SwiftUI</span></div>
+      <div class="r kid"><span class="dot" style="background:var(--accent)"></span><span class="n">desktopApp/</span><span class="d">Desktop</span></div>
+      <div class="r kid"><span class="dot" style="background:var(--accent)"></span><span class="n">sharedUI/</span><span class="d">Compose Multiplatform</span></div>
+      <div class="r kid"><span class="dot" style="background:var(--accent)"></span><span class="n">sharedLogic/</span><span class="d">Kotlin Multiplatform</span></div>
     </div>
   </div>
 </body>
