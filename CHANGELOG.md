@@ -57,7 +57,8 @@ Worth upgrading if you generate from templates, call kmpli from scripts, or inst
 install script. Templates are now pinned and verified, generated projects are renamed completely
 and lose the template repository's scaffolding, nothing is written outside the new project, and
 the launcher verifies what it downloads. The command line is stricter, so read Changed before
-upgrading a script that calls kmpli.
+upgrading a script that calls kmpli. Those changes can break a script that worked with 1.7, which
+under Semantic Versioning called for 2.0.0 rather than 1.8.0.
 
 ### Added
 
