@@ -34,27 +34,36 @@ internal class Installer(
      */
     fun install(archive: ByteArray, plan: InstallPlan): Path {
         val outputDir = plan.outputDir.toPath()
+        val created = generateSequence(outputDir) { it.parent }
+            .takeWhile { fileSystem.metadataOrNull(it) == null }
+            .toList()
         fileSystem.createDirectories(outputDir)
         val target = outputDir / plan.directoryName
-        ensureAvailable(target, plan.force)
-
-        val staging = outputDir / ".kmpli-${getpid()}-${Random.nextInt(0, Int.MAX_VALUE)}"
-        interrupts.staging {
-            fileSystem.createDirectory(staging, mustCreate = true)
-            try {
-                val unpacked = staging / "unpacked"
-                Zip.extract(archive, unpacked, fileSystem)
-                interrupts.stopIfInterrupted()
-                val project = singleTopLevelDirectory(unpacked)
-                applyRewrite(project, plan.rewrite)
-                interrupts.stopIfInterrupted()
-                if (plan.git) git.commitEverything(fileSystem.canonicalize(project))
-                interrupts.stopIfInterrupted()
-                ensureAvailable(target, plan.force)
-                moveIntoPlace(project, target, staging / "replaced")
-            } finally {
-                runCatching { deleteTree(staging) }
+        var installed = false
+        try {
+            ensureAvailable(target, plan.force)
+            val staging = outputDir / ".kmpli-${getpid()}-${Random.nextInt(0, Int.MAX_VALUE)}"
+            interrupts.staging {
+                fileSystem.createDirectory(staging, mustCreate = true)
+                try {
+                    val unpacked = staging / "unpacked"
+                    Zip.extract(archive, unpacked, fileSystem)
+                    interrupts.stopIfInterrupted()
+                    val project = singleTopLevelDirectory(unpacked)
+                    applyRewrite(project, plan.rewrite)
+                    interrupts.stopIfInterrupted()
+                    if (plan.git) git.commitEverything(fileSystem.canonicalize(project))
+                    interrupts.stopIfInterrupted()
+                    ensureAvailable(target, plan.force)
+                    moveIntoPlace(project, target, staging / "replaced")
+                } finally {
+                    runCatching { deleteTree(staging) }
+                }
             }
+            installed = true
+        } finally {
+            // Innermost first; each is empty by now, since staging is already gone.
+            if (!installed) created.forEach { runCatching { fileSystem.delete(it, mustExist = false) } }
         }
         return fileSystem.canonicalize(target)
     }
@@ -223,3 +232,4 @@ internal class Installer(
         fileSystem.delete(parked)
     }
 }
+

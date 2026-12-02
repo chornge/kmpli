@@ -191,6 +191,16 @@ class InstallerTest {
     }
 
     @Test
+    fun aFailedGenerationRemovesTheOutputDirectoriesItMade() {
+        val parent = freshTempDir("install-fail-mkdir")
+        val corrupt = archive.copyOf(archive.size - 10)
+
+        assertFailsWith<GenerationException> { installer.install(corrupt, plan(parent / "new" / "deeper")) }
+
+        assertTrue(fs.list(parent).isEmpty(), "the directories made for this run must go: ${fs.list(parent)}")
+    }
+
+    @Test
     fun aFailedForcedGenerationKeepsTheOriginal() {
         val output = freshTempDir("install-fail-force")
         (output / "MyApp/settings.gradle.kts").writeText("")
