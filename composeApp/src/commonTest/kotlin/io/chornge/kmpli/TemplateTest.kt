@@ -11,7 +11,7 @@ class TemplateTest {
         for (template in Template.all) {
             val pin = template.source
             assertTrue(Regex("[0-9a-f]{40}").matches(pin.commit), "${template.id} commit '${pin.commit}'")
-            assertTrue(Regex("[0-9a-f]{64}").matches(pin.sha256), "${template.id} sha256 '${pin.sha256}'")
+            assertTrue(Regex("[0-9a-f]{64}").matches(pin.contentSha256), "${template.id} hash '${pin.contentSha256}'")
         }
     }
 

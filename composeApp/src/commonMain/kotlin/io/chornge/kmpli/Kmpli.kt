@@ -11,7 +11,8 @@ import kotlinx.serialization.json.jsonPrimitive
 
 class Kmpli(
     private val io: Platform = Platform(),
-    private val templates: List<Template> = Template.all
+    private val templates: List<Template> = Template.all,
+    private val contentSha256: (ByteArray) -> String = ::archiveContentSha256
 ) {
 
     companion object {
@@ -94,9 +95,12 @@ class Kmpli(
 
     private fun cachedArchive(template: Template): ByteArray? {
         val cached = io.readCache(cacheKey(template))
-        val verified = cached != null && Sha256.hex(cached) == template.source.sha256
+        // An unreadable cached archive is downloaded again, like one with the wrong files.
+        val verified = cached != null &&
+            runCatching { contentSha256(cached) }.getOrNull() == template.source.contentSha256
         when {
-            verified -> io.printLine("Using the cached archive, verified against SHA-256 ${template.source.sha256}")
+            verified ->
+                io.printLine("Using the cached archive, verified against SHA-256 ${template.source.contentSha256}")
             cached != null -> io.printError("Ignoring a cached ${template.id} archive that does not match its pin")
         }
         return cached.takeIf { verified }
@@ -120,11 +124,11 @@ class Kmpli(
     }
 
     private fun verify(template: Template, archive: ByteArray) {
-        val actual = Sha256.hex(archive)
-        if (actual != template.source.sha256) {
+        val actual = contentSha256(archive)
+        if (actual != template.source.contentSha256) {
             generationFailed(
                 "The ${template.id} archive does not match its pinned SHA-256, so it was not used.\n" +
-                    "  expected ${template.source.sha256}\n  received $actual"
+                    "  expected ${template.source.contentSha256}\n  received $actual"
             )
         }
         io.printLine("Verified SHA-256 $actual")

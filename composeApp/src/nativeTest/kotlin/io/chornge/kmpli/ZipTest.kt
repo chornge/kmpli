@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -74,6 +75,7 @@ class ZipTest {
         assertNull(Zip.safeSegments("proj/../../x"))
         assertNull(Zip.safeSegments("proj\\..\\x"))
         assertNull(Zip.safeSegments("C:/Windows/x"))
+        assertNull(Zip.safeSegments("proj/a\n0000  b"))
         assertEquals(listOf("proj", "src", "A.kt"), Zip.safeSegments("proj/./src//A.kt"))
         assertEquals(emptyList(), Zip.safeSegments("./"))
     }
@@ -105,5 +107,57 @@ class ZipTest {
         assertTrue(entries.getValue("proj/link").isSymlink)
         assertFalse(entries.getValue("proj/src/App.kt").isExecutable)
         assertEquals(290, entries.getValue("proj/src/App.kt").size)
+    }
+
+    // --- content hash -----------------------------------------------------------------
+
+    @Test
+    fun theContentHashAgreesWithThePinScript() {
+        // python3 scripts/template_pins.py hash, on the fixture above.
+        assertEquals("5d4caccdb5557129eb5021290a55f382b6d2474420766eac0060988fde5ed3fe", Zip.contentSha256(fixture))
+    }
+
+    @Test
+    fun theContentHashIsOfEachFileAndItsPath() {
+        val manifest = "${Sha256.hex("1".encodeToByteArray())}  a.txt\n" +
+            "${Sha256.hex("2".encodeToByteArray())}  src/b.kt\n"
+        val zip = storedZip("proj/a.txt" to "1", "proj/src/b.kt" to "2")
+        assertEquals(Sha256.hex(manifest.encodeToByteArray()), Zip.contentSha256(zip))
+    }
+
+    @Test
+    fun theContentHashIgnoresEntryOrderAndTheTopLevelFolderName() {
+        val zip = storedZip("proj/a.txt" to "1", "proj/b.txt" to "2")
+        assertEquals(Zip.contentSha256(zip), Zip.contentSha256(storedZip("other/b.txt" to "2", "other/a.txt" to "1")))
+    }
+
+    @Test
+    fun theContentHashLeavesOutDirectories() {
+        val zip = storedZip("proj/a.txt" to "1")
+        assertEquals(Zip.contentSha256(zip), Zip.contentSha256(storedZip("proj/" to "", "proj/a.txt" to "1")))
+    }
+
+    @Test
+    fun aChangedFileChangesTheContentHash() {
+        val zip = storedZip("proj/a.txt" to "1", "proj/b.txt" to "2")
+        assertNotEquals(Zip.contentSha256(zip), Zip.contentSha256(storedZip("proj/a.txt" to "1", "proj/b.txt" to "3")))
+    }
+
+    @Test
+    fun aRenamedFileChangesTheContentHash() {
+        val zip = storedZip("proj/a.txt" to "1")
+        assertNotEquals(Zip.contentSha256(zip), Zip.contentSha256(storedZip("proj/c.txt" to "1")))
+    }
+
+    @Test
+    fun aPathAndContentSplitDifferentlyHashDifferently() {
+        val zip = storedZip("proj/a" to "bc")
+        assertNotEquals(Zip.contentSha256(zip), Zip.contentSha256(storedZip("proj/ab" to "c")))
+    }
+
+    @Test
+    fun aFileOutsideATopLevelFolderIsRefused() {
+        val message = assertFailsWith<GenerationException> { Zip.contentSha256(storedZip("a.txt" to "1")) }.message!!
+        assertTrue(message.contains("top-level folder"), message)
     }
 }

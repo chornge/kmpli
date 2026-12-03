@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- In the wizard, "Edit settings" on the review screen lists the settings shown there and goes
+  straight to the one picked, then returns to the review with every other answer kept. It used
+  to go back one prompt, so changing the name meant stepping back through every prompt after it.
+  A template or set of platforms that cannot use the project name asks for a new one first
+- Each template is pinned to the SHA-256 of its files instead of the SHA-256 of the zip
+  codeload.github.com serves, so a change in how GitHub builds archives no longer fails every
+  `--template` run until a release with new pins. `scripts/template_pins.py hash` computes the
+  same value, and the daily Upstream Check verifies it. Archives cached by earlier versions are
+  the same files, so they still verify
+- The daily Upstream Check builds each generated project for Android and the iOS simulator as
+  well as the JVM, the iOS app through its generated Xcode project. It compiled only the JVM side
+  before, so a template or generator change that broke only Android or iOS went unreported
 - The README animation is redrawn in light and dark, in the style of the social preview. It now
   shows the current wizard, and a second session in which one command with `--platforms`
   creates a project. Both sessions are recorded from the release binary by

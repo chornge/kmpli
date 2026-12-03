@@ -16,8 +16,9 @@ permissions:
   contents: read
 
 jobs:
-  # Every pinned archive must still download and hash to its pin. A mismatch means GitHub
-  # changed how it builds archives, and every user's --template is failing.
+  # Every pinned archive must still download and hold the files its pin hashes. A mismatch means
+  # the archive GitHub serves for that commit changed what it holds, and every user's --template
+  # is failing.
   pins:
     name: Template pins
     runs-on: ubuntu-24.04
@@ -32,13 +33,15 @@ jobs:
         id: moved
         run: |
           set -euo pipefail
+          content_sha256() {
+            curl -fsSL --max-time 60 "https://codeload.github.com/$1/zip/$2" | python3 scripts/template_pins.py hash -
+          }
           rc=0
           : > moved.txt
           while read -r id repo branch commit sha256; do
-            actual=$(curl -fsSL --max-time 60 "https://codeload.github.com/$repo/zip/$commit" | sha256sum | cut -d ' ' -f 1) \
-              || actual="a failed download"
+            actual=$(content_sha256 "$repo" "$commit") || actual="a failed download"
             if [ "$actual" != "$sha256" ]; then
-              echo "::error::$id: the archive of pinned commit $commit hashes to $actual, not $sha256"
+              echo "::error::$id: the files of pinned commit $commit hash to $actual, not $sha256"
               rc=1
             fi
 
@@ -47,7 +50,7 @@ jobs:
               echo "::error::$id: branch $branch of $repo no longer exists"
               rc=1
             elif [ "$head" != "$commit" ]; then
-              if new_sha=$(curl -fsSL --max-time 60 "https://codeload.github.com/$repo/zip/$head" | sha256sum | cut -d ' ' -f 1); then
+              if new_sha=$(content_sha256 "$repo" "$head"); then
                 echo "$id moved: $commit -> $head"
                 echo "$id $repo $branch $head $new_sha" >> moved.txt
               else
@@ -147,7 +150,8 @@ jobs:
           retention-days: 1
 
   # Generating is not enough: the output has to configure and compile with today's Gradle
-  # plugins and Compose resources. Each template, and one spec from the generator.
+  # plugins and Compose resources, for the JVM and Android. Each template, and one spec from the
+  # generator.
   generated:
     name: Build generated (${{ matrix.kind }})
     needs: build
@@ -176,7 +180,78 @@ jobs:
       - name: Generate, check and build
         run: |
           chmod +x bin/kmpli.kexe
-          scripts/build-generated.sh bin/kmpli.kexe "${{ matrix.kind }}"
+          scripts/build-generated.sh bin/kmpli.kexe "${{ matrix.kind }}" jvm android
+
+  build-macos:
+    name: Build kmpli for macOS
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: JDK-17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Cache Kotlin/Native
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.konan
+          key: ${{ runner.os }}-MacosArm64-konan-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-MacosArm64-konan-
+
+      - name: Build
+        run: |
+          brew install openssl curl
+          ./gradlew linkReleaseExecutableMacosArm64
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kmpli-macos
+          path: composeApp/build/bin/macosArm64/releaseExecutable/kmpli.kexe
+          if-no-files-found: error
+          retention-days: 1
+
+  # The same projects for the iOS simulator: the Kotlin framework, then the generated Xcode
+  # project around it. A Mac is the only place either builds.
+  generated-ios:
+    name: Build generated for iOS (${{ matrix.kind }})
+    needs: build-macos
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      # The account runs five macOS jobs at a time, shared with every other workflow.
+      max-parallel: 3
+      matrix:
+        kind: [library, shared-ui, native-ui, shared-ui-toolchain, native-ui-toolchain, platforms]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: JDK-21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Download kmpli
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kmpli-macos
+          path: bin
+
+      - name: Generate, check and build
+        run: |
+          chmod +x bin/kmpli.kexe
+          scripts/build-generated.sh bin/kmpli.kexe "${{ matrix.kind }}" ios
 
   # When a template branch moves, repin it, prove the new archive generates a clean project that
   # builds, and open a pull request. One branch and one pull request, updated on later runs.
@@ -237,7 +312,7 @@ jobs:
           set -eu
           export JAVA_HOME="$JAVA_HOME_21_X64"
           for id in $(echo "$MOVED" | cut -d ' ' -f 1); do
-            scripts/build-generated.sh composeApp/build/bin/linuxX64/releaseExecutable/kmpli.kexe "$id"
+            scripts/build-generated.sh composeApp/build/bin/linuxX64/releaseExecutable/kmpli.kexe "$id" jvm android
           done
 
       - name: Open or update the pull request
@@ -266,11 +341,11 @@ jobs:
             echo ""
             echo "## What changes"
             echo ""
-            echo "Each pin in \`Template.kt\` moves to the new commit and the SHA-256 of its archive."
+            echo "Each pin in \`Template.kt\` moves to the new commit and the SHA-256 of its files."
             echo ""
             echo "## Testing"
             echo ""
-            echo "Before opening this, the workflow built kmpli with the new pins, generated each moved template, checked it for upstream leftovers with \`scripts/check-generated.sh\`, and built it with \`scripts/build-generated.sh\`."
+            echo "Before opening this, the workflow built kmpli with the new pins, generated each moved template, checked it for upstream leftovers with \`scripts/check-generated.sh\`, and built it for the JVM and Android with \`scripts/build-generated.sh\`."
             echo ""
             echo "Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           } > body.md
@@ -286,7 +361,7 @@ jobs:
   # be silent. One issue per outage, not one per day.
   report:
     name: Report a failure
-    needs: [pins, released, build, generated, bump]
+    needs: [pins, released, build, generated, build-macos, generated-ios, bump]
     if: failure() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
 
@@ -314,9 +389,10 @@ jobs:
 
           It checks what kmpli does not control:
 
-          - every pinned template archive still downloads and matches its SHA-256
+          - every pinned template archive still downloads and holds the files its SHA-256 pins
           - the latest released binary still generates from kmp.jetbrains.com and every template
           - a project generated from each template, and from one generator spec, still builds
+            for the JVM, Android and the iOS simulator
           - a moved template branch could be repinned and its new archive builds
 
           The run log says which one failed. While this issue stays open no other is filed, so

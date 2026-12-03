@@ -63,7 +63,7 @@ class KmpliTest {
     @BeforeTest
     fun setup() {
         io = MockPlatformIO()
-        cli = Kmpli(io)
+        cli = Kmpli(io, contentSha256 = ::fakeContentSha256)
     }
 
     private fun run(vararg args: String): Int = cli.run(arrayOf(*args))
@@ -288,7 +288,7 @@ class KmpliTest {
     fun templateGeneration_reportsTheCommitAndTheVerifiedHash() {
         cli.create(templateRequest())
         assertTrue(io.printed.any { it.contains("Kotlin/fake at commit 0123456789ab (main)") }, io.printed.toString())
-        assertTrue(io.printed.any { it == "Verified SHA-256 ${fakeTemplate.source.sha256}" }, io.printed.toString())
+        assertTrue(io.printed.any { it == "Verified SHA-256 ${fakeTemplate.source.contentSha256}" }, io.printed.toString())
     }
 
     @Test
@@ -359,6 +359,14 @@ class KmpliTest {
     }
 
     @Test
+    fun aCachedArchiveThatCannotBeReadIsReplaced() {
+        io.cache[cacheKey] = UNREADABLE.encodeToByteArray()
+        assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest()))
+        assertEquals(1, io.httpCalls.size)
+        assertTrue(io.cache.getValue(cacheKey).contentEquals(fakeArchive))
+    }
+
+    @Test
     fun offlineGenerationUsesTheCache() {
         io.cache[cacheKey] = fakeArchive
         assertEquals(Kmpli.EXIT_OK, cli.create(templateRequest(offline = true)))
@@ -384,7 +392,7 @@ class KmpliTest {
             fakeTemplate.upstream
         )
         io.cache[cacheKey] = fakeArchive
-        val prefetcher = Kmpli(io, templates = listOf(fakeTemplate, other))
+        val prefetcher = Kmpli(io, templates = listOf(fakeTemplate, other), contentSha256 = ::fakeContentSha256)
 
         assertEquals(Kmpli.EXIT_OK, prefetcher.run(arrayOf("--prefetch")))
         assertEquals(listOf(other.source.url), io.httpCalls)
@@ -395,7 +403,7 @@ class KmpliTest {
     @Test
     fun prefetchFailsWhenNothingCanBeCached() {
         io.cacheLocation = null
-        assertEquals(Kmpli.EXIT_FAILED, Kmpli(io, templates = listOf(fakeTemplate)).run(arrayOf("--prefetch")))
+        assertEquals(Kmpli.EXIT_FAILED, Kmpli(io, listOf(fakeTemplate), ::fakeContentSha256).run(arrayOf("--prefetch")))
         assertTrue(io.errors.first().contains("KMPLI_CACHE_DIR"), io.errors.toString())
     }
 
@@ -538,5 +546,13 @@ class KmpliTest {
     @Test
     fun version_isSemverWithAVPrefix() {
         assertTrue(Regex("""^v\d+\.\d+\.\d+$""").matches(KMPLI_VERSION), "appVersion was '$KMPLI_VERSION'")
+    }
+
+    private companion object {
+        const val UNREADABLE = "not-a-zip"
+
+        // The archives here are not zips, so their bytes stand in for their contents.
+        fun fakeContentSha256(archive: ByteArray): String =
+            if (archive.decodeToString() == UNREADABLE) generationFailed("not a usable zip") else Sha256.hex(archive)
     }
 }
