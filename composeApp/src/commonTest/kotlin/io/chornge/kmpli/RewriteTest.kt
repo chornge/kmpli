@@ -114,7 +114,7 @@ class RewriteTest {
         assertNoUpstreamIdentifiers(Template.Library, out)
     }
 
-    // The new package extends the old group, so a second pass would turn it into
+    // The project's package ID extends the template's group, so a second pass would turn it into
     // io.github.kotlin.foo.foo.
     @Test
     fun replacementsAreAppliedInASinglePass() {

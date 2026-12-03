@@ -164,8 +164,8 @@ class TuiWizardFlowTest {
         assertEquals(BuildSystem.KOTLIN, result.platforms?.buildSystem)
     }
 
-    // The label for a platform with a chosen UI used to embed color codes, which defeated the
-    // label parsing, so such a platform could not be deselected.
+    // Once a UI is chosen, the platform's label carries color codes, so deselecting it must not
+    // rely on parsing the label.
     @Test
     fun aPlatformWithAChosenUiCanBeDeselected() {
         val result = run("2", "4", "2", "4", "6", "MyApp", "com.acme.app", "1", "1", "1").result
@@ -179,7 +179,6 @@ class TuiWizardFlowTest {
         assertTrue(run.output.contains("Select at least one platform"), run.output)
     }
 
-    // q used to pick the first UI and turn the platform on, though the hint says it quits.
     @Test
     fun qInTheUiChoiceQuitsLikeEverywhereElse() {
         val run = run("2", "2", "2", "q")

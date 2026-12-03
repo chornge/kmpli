@@ -49,8 +49,9 @@ jobs:
 
           echo "tag $GITHUB_REF_NAME matches appVersion $DECLARED"
 
-  # Each binary is smoke-tested here, on the runner that built it, and the release publishes
-  # exactly these artifacts. Nothing is rebuilt after it has been tested.
+  # Each binary is smoke-tested on the runner that built it, except LinuxArm64, which is
+  # cross-compiled here and smoke-tested on an arm64 runner in smoke-test-linux-arm64. The release
+  # publishes exactly these artifacts. Nothing is rebuilt after it has been tested.
   build-binaries:
     name: Build ${{ matrix.target }}
     needs: verify-version
@@ -451,7 +452,8 @@ jobs:
             --base main \
             --head "$BRANCH_NAME")
 
-          # Merge immediately with admin bypass (required checks don't run for manifest-only PRs)
+          # Merged with admin bypass instead of after the required `build` check: the PR changes only
+          # the manifests, and their checksums come from the binaries smoke-tested above.
           gh pr merge "$PR_URL" --admin --squash --delete-branch
 
   # Published after the release exists, and deliberately last: a registry problem must not stop

@@ -226,7 +226,7 @@ The container image carries an attestation too:
 gh attestation verify oci://ghcr.io/chornge/kmpli:1.8.0 --repo chornge/kmpli
 ```
 
-The macOS binaries are not yet signed or notarized by Apple. A binary downloaded by the launcher,
+The macOS binaries are not signed or notarized by Apple. A binary downloaded by the launcher,
 Homebrew or curl runs normally; one downloaded through a browser is quarantined by Gatekeeper,
 which `xattr -d com.apple.quarantine kmpli-macos-arm64` clears.
 
@@ -248,7 +248,7 @@ Or remove it by hand, using whichever applies:
 | --- | --- |
 | Homebrew | `brew uninstall kmpli` |
 | Scoop | `scoop uninstall kmpli` |
-| curl or git installer (macOS/Linux) | `rm -f /usr/local/bin/kmpli` |
+| Install script (macOS/Linux) | `rm -f /usr/local/bin/kmpli` |
 | Any (launcher and cached binaries) | `rm -rf ~/.kmpli` |
 
 ## Building from Source (Optional)
@@ -260,8 +260,8 @@ from the wrapper checked into this repository, so there is no need to install it
 
 - **macOS**: nothing beyond the above. TLS resolves against `Security.framework` from the SDK.
 - **Linux**: `sudo apt-get install -y zlib1g-dev`, which supplies the `libz.so` symlink the link
-  step resolves `-lz` against. libcurl and OpenSSL are no longer needed: ktor's klib bundles
-  prebuilt static copies and the build no longer links the system ones.
+  step resolves `-lz` against. libcurl and OpenSSL are not needed: ktor's klib bundles
+  prebuilt static copies and the build does not link the system ones.
 - **Windows**: `choco install -y curl openssl.light`
 
 **Build:**

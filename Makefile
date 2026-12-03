@@ -18,8 +18,9 @@ UNAME_S := $(shell uname -s)
 UNAME_M := $(shell uname -m)
 
 # KN_TARGET is the Kotlin/Native target name for this host. composeApp/build.gradle.kts
-# declares exactly one target -- the host's -- via `when (HostManager.host)`, and the
-# Kotlin Multiplatform plugin then generates per-target Gradle task names from it:
+# declares the host's target via `when (HostManager.host)` (a Linux x86_64 host also
+# declares linuxArm64, to cross-compile it), and the Kotlin Multiplatform plugin then
+# generates per-target Gradle task names from the target name:
 #
 #   KN_TARGET = macosArm64  ->  link task    linkReleaseExecutableMacosArm64
 #                           ->  output dir   composeApp/build/bin/macosArm64/releaseExecutable/
@@ -29,8 +30,8 @@ UNAME_M := $(shell uname -m)
 # another shell invocation.
 #
 # The `test` target deliberately uses the aggregate `allTests` rather than a per-target
-# task, so it matches .github/workflows/build.yml exactly and keeps working if more than
-# one target is ever declared (see issue #19).
+# task, so it matches .github/workflows/build.yml exactly and works on a host that declares
+# more than one target, as a Linux x86_64 host does.
 #
 # BINARY_EXT is Kotlin/Native's executable suffix: .kexe on Apple/Linux, .exe on Windows.
 # WINDOWS is a flag the install/uninstall recipes branch on.
