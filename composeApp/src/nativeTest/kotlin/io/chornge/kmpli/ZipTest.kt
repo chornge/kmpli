@@ -160,4 +160,42 @@ class ZipTest {
         val message = assertFailsWith<GenerationException> { Zip.contentSha256(storedZip("a.txt" to "1")) }.message!!
         assertTrue(message.contains("top-level folder"), message)
     }
+
+    // --- damaged archives --------------------------------------------------------------
+
+    @Test
+    fun storedSizesThatDisagreeAreReported() {
+        val zip = storedZip("proj/a.txt" to "1")
+        zip.putU32(zip.centralDirectory() + 24, 1000)
+
+        val message = assertFailsWith<GenerationException> { Zip.contentSha256(zip) }.message!!
+        assertTrue(message.contains("sizes recorded for proj/a.txt disagree"), message)
+    }
+
+    @Test
+    fun offsetsNearTheIntegerLimitAreReported() {
+        val central = storedZip("proj/a.txt" to "1")
+        central.putU32(central.size - 6, Int.MAX_VALUE - 10L)
+        assertFailsWith<GenerationException> { Zip.entries(central) }
+
+        val local = storedZip("proj/a.txt" to "1")
+        local.putU32(local.centralDirectory() + 42, Int.MAX_VALUE - 10L)
+        assertFailsWith<GenerationException> { Zip.contentSha256(local) }
+    }
+
+    @Test
+    fun damageAnywhereFailsOnlyAsADamagedArchive() {
+        val truncated = fixture.indices.map { fixture.copyOf(it) }
+        val overwritten = fixture.indices.flatMap { at ->
+            listOf(0x00, 0xff).map { value -> fixture.copyOf().also { it[at] = value.toByte() } }
+        }
+        for ((index, zip) in (truncated + overwritten).withIndex()) {
+            val failure = runCatching { Zip.entries(zip).forEach { Zip.read(zip, it) } }.exceptionOrNull()
+            assertTrue(failure == null || failure is GenerationException, "damaged copy $index: $failure")
+        }
+    }
+
+    private fun ByteArray.centralDirectory(): Int = (0..3).sumOf { (this[size - 6 + it].toInt() and 0xff) shl (8 * it) }
+
+    private fun ByteArray.putU32(at: Int, value: Long) = repeat(4) { this[at + it] = (value ushr (8 * it)).toByte() }
 }

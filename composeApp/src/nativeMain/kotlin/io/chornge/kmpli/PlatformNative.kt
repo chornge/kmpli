@@ -9,9 +9,11 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.encodeURLPath
 import io.ktor.http.isSuccess
-import io.ktor.utils.io.toByteArray
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readRemaining
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
+import kotlinx.io.readByteArray
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import platform.posix.fflush
@@ -21,6 +23,9 @@ import platform.posix.stderr
 import platform.posix.stdout
 
 private const val REQUEST_TIMEOUT_MILLIS = 30_000L
+
+private const val MEGABYTE = 1024L * 1024
+private const val MAX_DOWNLOAD_BYTES = 64 * MEGABYTE
 
 actual fun Platform(): Platform = NativePlatform()
 
@@ -36,7 +41,7 @@ internal class NativePlatform(
             val body = runCatching { response.bodyAsText() }.getOrNull()
             throw HttpStatusException(describeHttpFailure(url, response.status.value, body))
         }
-        return response.bodyAsChannel().toByteArray()
+        return response.bodyAsChannel().readAtMost(MAX_DOWNLOAD_BYTES, hostOf(url))
     }
 
     override fun install(archive: ByteArray, plan: InstallPlan): String = installer.install(archive, plan).toString()
@@ -119,4 +124,12 @@ actual fun NetClient(): HttpClient {
         }
         expectSuccess = false
     }
+}
+
+internal suspend fun ByteReadChannel.readAtMost(max: Long, host: String): ByteArray {
+    val body = readRemaining(max + 1).readByteArray()
+    if (body.size > max) {
+        generationFailed("$host sent more than ${max / MEGABYTE} MB, which is larger than any project archive")
+    }
+    return body
 }

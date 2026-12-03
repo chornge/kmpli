@@ -35,17 +35,18 @@ expect fun NetClient(): HttpClient
 class HttpStatusException(message: String) : GenerationException(message)
 
 internal fun describeHttpFailure(url: String, status: Int, body: String?): String {
-    val host = url.substringAfter("://").substringBefore('/')
     val detail = body?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
         ?.takeUnless { it.startsWith("<") }
         ?.replace(Regex("""^\d{3}[^:]*:\s*"""), "")
         ?.replace(Regex("""^(?:[A-Za-z_][\w$]*\.)+[A-Z][\w$]*(?:Exception|Error):\s*"""), "")
         ?.take(MAX_ERROR_DETAIL)
         ?.takeIf { it.isNotEmpty() }
-    return "$host returned HTTP $status" + (detail?.let { ": $it" } ?: "")
+    return "${hostOf(url)} returned HTTP $status" + (detail?.let { ": $it" } ?: "")
 }
 
 private const val MAX_ERROR_DETAIL = 400
+
+internal fun hostOf(url: String): String = url.substringAfter("://").substringBefore('/')
 
 internal fun tlsHint(message: String?): List<String> {
     val text = message.orEmpty()
