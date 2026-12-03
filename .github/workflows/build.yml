@@ -20,6 +20,7 @@ jobs:
   changes:
     name: Changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       code: ${{ steps.filter.outputs.code }}
     steps:
@@ -57,6 +58,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -120,6 +122,7 @@ jobs:
     name: Build (${{ matrix.target }})
     needs: test
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:
@@ -292,6 +295,7 @@ jobs:
     name: Smoke Test (LinuxArm64)
     needs: build
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
@@ -336,6 +340,7 @@ jobs:
     needs: [changes, test, build, smoke-test-linux-arm64]
     if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
 
     steps:
       - name: Require every job to have succeeded or been skipped
