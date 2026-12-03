@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The README animation is redrawn in light and dark, in the style of the social preview. It now
+  shows the current wizard, and a second session in which one command with `--platforms`
+  creates a project. Both sessions are recorded from the release binary by
+  `docs/demo/record.py` and drawn by `docs/demo/demo.html`, which replaces
+  `scripts/record-demo.py` and the asciinema cast
+
 ## [1.8.2] - 2026-12-02
 
 Fixes six small problems an audit of v1.8.1 found. Worth upgrading if you use the wizard,
