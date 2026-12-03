@@ -1,4 +1,4 @@
-[![Build](https://github.com/chornge/kmpli/actions/workflows/build.yml/badge.svg?event=pull_request)](https://github.com/chornge/kmpli/actions/workflows/build.yml)
+[![Build](https://github.com/chornge/kmpli/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/chornge/kmpli/actions/workflows/build.yml)
 ![Downloads](https://img.shields.io/github/downloads/chornge/kmpli/total)
 
 # Kmpli
