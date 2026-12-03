@@ -1,0 +1,258 @@
+<!doctype html>
+<!--
+  The animation in kmpli's README. It replays session.js, which record.py records from the real
+  binary. Every frame comes from render(t), so render.mjs can capture it frame by frame at any
+  speed; open it with ?t=<seconds> to look at one moment, ?play to loop it live, and ?theme=dark
+  for the dark variant.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>kmpli demo</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --shadow: 0 30px 60px -28px rgba(15, 23, 42, .55);
+  }
+  :root[data-theme="dark"] {
+    --bg: #0d1117; --fg: #e6edf3; --shadow: 0 30px 60px -24px rgba(0, 0, 0, .75);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1200px; height: 660px; overflow: hidden; background: var(--bg); }
+  body { position: relative; font-family: -apple-system, "SF Pro Display", "Inter", system-ui, sans-serif; color: var(--fg); }
+  .abs { position: absolute; }
+  .mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; }
+
+
+  #caption { left: 0; right: 0; top: 30px; text-align: center; font-size: 30px; font-weight: 650; letter-spacing: -.015em; }
+
+  /* The windows are dark in both themes, as most terminals are. */
+  .window { border-radius: 14px; background: #161b22; box-shadow: 0 0 0 1px #30363d, var(--shadow); overflow: hidden; }
+  .bar { height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid #21262d; background: #11161d; }
+  .bar i { width: 11px; height: 11px; border-radius: 50%; display: block; background: #30363d; }
+  .bar span { margin-left: 10px; font-size: 12.5px; color: #8d96a0; }
+
+  #term { top: 96px; }
+  #screen { position: absolute; left: 22px; top: 54px; font-size: 15px; color: #e6edf3; }
+  .row { height: 23px; line-height: 23px; white-space: pre; }
+  .w { display: inline-block; text-align: center; }
+  #cursor { position: absolute; height: 18px; background: #e6edf3; }
+  .b { font-weight: 700; }
+  .c32 { color: #3fb950; } .c34 { color: #79c0ff; } .c94 { color: #a5d6ff; }
+  .c90 { color: #8d96a0; } .c91 { color: #ff7b72; } .c92 { color: #3fb950; } .c93 { color: #d29922; }
+  .c95 { color: #d2a8ff; } .c96 { color: #56d4dd; }
+
+  #tree { width: 440px; }
+  #tree .rows { padding: 14px 20px; }
+  .r { height: 29px; display: flex; align-items: center; font-size: 15px; color: #e6edf3; }
+  .r .n { width: 160px; }
+  .r .d { color: #8d96a0; font-family: -apple-system, "SF Pro Text", system-ui, sans-serif; font-size: 14.5px; }
+  .r .dot { width: 8px; height: 8px; border-radius: 50%; margin-right: 10px; flex: none; background: #56d4dd; }
+  .root { font-weight: 700; }
+  .kid { padding-left: 22px; }
+</style>
+</head>
+<body>
+  <div id="caption" class="abs"></div>
+
+  <div id="term" class="window abs">
+    <div class="bar"><i></i><i></i><i></i><span class="mono">~/code</span></div>
+    <div id="screen" class="mono"></div>
+    <div id="cursor"></div>
+  </div>
+
+  <svg id="wire" class="abs" width="1200" height="660" style="left:0;top:0">
+    <defs><filter id="soft" x="-50%" y="-20%" width="200%" height="140%"><feGaussianBlur stdDeviation="5"/></filter></defs>
+    <path id="halo" fill="none" stroke="#56d4dd" stroke-width="8" opacity=".3" filter="url(#soft)"/>
+    <path id="line" fill="none" stroke="#56d4dd" stroke-width="3" stroke-linecap="round"/>
+    <circle id="from" r="4" fill="#56d4dd"/><circle id="to" r="4" fill="#56d4dd"/>
+  </svg>
+
+  <div id="tree" class="window abs"><div class="rows mono"></div></div>
+
+<script src="session.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = params.get("theme") || "light";
+
+const LINE = 23, PAD_X = 22, PAD_TOP = 54, PAD_BOTTOM = 18, SHOWN_PATH = "/Users/dev/code/MyApp";
+const CAPTIONS = ["Use the interactive wizard", "Or pass flags, for scripts and CI"];
+const FOLDER_LABELS = {
+  androidApp: "Android", iosApp: /ios\(swiftui\)/.test(SESSION.scenes[1].command) ? "iOS, SwiftUI" : "iOS",
+  desktopApp: "Desktop", webApp: "Web", server: "Server",
+  composeApp: "Compose Multiplatform", sharedUI: "Compose Multiplatform", shared: "Kotlin Multiplatform",
+  sharedLogic: "Kotlin Multiplatform",
+};
+
+const $ = (id) => document.getElementById(id);
+const clamp = (x) => Math.min(1, Math.max(0, x));
+const ramp = (t, a, b) => clamp((t - a) / (b - a));
+const ease = (x) => 1 - Math.pow(1 - x, 3);
+
+const probe = document.createElement("span");
+probe.className = "mono";
+probe.style.cssText = "position:absolute;visibility:hidden;font-size:15px;white-space:pre";
+probe.textContent = "x".repeat(100);
+document.body.appendChild(probe);
+const CHAR = probe.getBoundingClientRect().width / 100;
+probe.remove();
+
+const W = Math.round(SESSION.cols * CHAR + PAD_X * 2), H = PAD_TOP + SESSION.rows * LINE + PAD_BOTTOM;
+Object.assign($("term").style, { width: `${W}px`, height: `${H}px`, left: `${(1200 - W) / 2}px` });
+Object.assign($("cursor").style, { width: `${CHAR}px` });
+
+function command(text) {
+  const out = [];
+  const push = (s, style) => [...s].forEach((ch) => out.push(style ? `\x1b[${style}m${ch}\x1b[0m` : ch));
+  text.split(" ").forEach((word, i) => {
+    if (i) push(" ");
+    const eq = word.indexOf("=");
+    if (i === 0) push(word, "1");
+    else if (word.startsWith("--") && eq > 0) { push(word.slice(0, eq), "34"); push("="); push(word.slice(eq + 1), "94"); }
+    else push(word);
+  });
+  return out;
+}
+
+const PROMPT = "\x1b[32m$\x1b[0m ";
+
+function scene(recorded, start, typeGap, hold) {
+  const events = [[start, PROMPT]];
+  const keys = command(recorded.command);
+  let t = start + 0.8;
+  for (const key of keys) { events.push([t, key]); t += typeGap; }
+  t += 0.35;
+  events.push([t, "\r\n"]);
+  const run = t + 0.15;
+  for (const [at, data] of recorded.events) events.push([run + at, data]);
+  const done = events[events.length - 1][0] + 0.3;
+  events.push([done, PROMPT]);
+  return { events, start, done, end: done + hold, folders: recorded.folders };
+}
+
+const FADE = 0.6;
+const one = scene(SESSION.scenes[0], 0, 0.085, 2.2);
+const two = scene(SESSION.scenes[1], one.end + FADE, 0.028, 4.2);
+const SCENES = [one, two];
+const DURATION = Math.ceil((two.end + FADE) * 10) / 10;
+
+function screen(events, t) {
+  const { cols, rows } = SESSION;
+  const blank = () => [];
+  let lines = Array.from({ length: rows }, blank);
+  let x = 0, y = 0, bold = false, color = 0, last = 0;
+  const put = (ch) => {
+    if (x >= cols) { x = 0; down(); }
+    lines[y][x++] = { ch, bold, color };
+  };
+  const down = () => { if (++y >= rows) { lines.shift(); lines.push(blank()); y = rows - 1; } };
+  for (const [at, data] of events) {
+    if (at > t) break;
+    last = at;
+    for (let i = 0; i < data.length; i++) {
+      const ch = data[i];
+      if (ch === "\x1b" && data[i + 1] === "[") {
+        let j = i + 2;
+        while (j < data.length && !/[@-~]/.test(data[j])) j++;
+        const args = data.slice(i + 2, j), final = data[j], n = parseInt(args, 10) || 1;
+        if (final === "A") y = Math.max(0, y - n);
+        else if (final === "B") y = Math.min(rows - 1, y + n);
+        else if (final === "C") x = Math.min(cols - 1, x + n);
+        else if (final === "D") x = Math.max(0, x - n);
+        else if (final === "G") x = n - 1;
+        else if (final === "K") lines[y] = args === "2" ? blank() : lines[y].slice(0, args === "1" ? 0 : x);
+        else if (final === "J" && args === "2") lines = Array.from({ length: rows }, blank);
+        else if (final === "m") {
+          for (const code of (args || "0").split(";").map(Number)) {
+            if (code === 0) { bold = false; color = 0; }
+            else if (code === 1) bold = true;
+            else if (code === 22) bold = false;
+            else if (code === 39) color = 0;
+            else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) color = code;
+          }
+        }
+        i = j;
+      } else if (ch === "\x1b") {
+        i++;
+      } else if (ch === "\r") x = 0;
+      else if (ch === "\n") down();
+      else if (ch === "\b") x = Math.max(0, x - 1);
+      else if (ch >= " ") put(ch);
+    }
+  }
+  return { lines, x, y, last };
+}
+
+const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+function html(line) {
+  let out = "", run = "", key = null;
+  const flush = () => { if (run) out += key ? `<span class="${key}">${run}</span>` : run; run = ""; };
+  for (let i = 0; i < line.length; i++) {
+    const cell = line[i] || { ch: " ", bold: false, color: 0 };
+    const k = [cell.bold ? "b" : "", cell.color ? `c${cell.color}` : ""].join(" ").trim();
+    if (k !== key) { flush(); key = k; }
+    run += cell.ch.charCodeAt(0) > 0x7e ? `<span class="w" style="width:${CHAR}px">${escape(cell.ch)}</span>` : escape(cell.ch);
+  }
+  flush();
+  return out;
+}
+
+const treeRows = $("tree").querySelector(".rows");
+const folders = Object.keys(FOLDER_LABELS).filter((name) => (two.folders || []).includes(name));
+treeRows.innerHTML = `<div class="r root"><span class="n">MyApp/</span></div>` + folders.map((name) =>
+  `<div class="r kid"><span class="dot"></span><span class="n">${name}/</span><span class="d">${FOLDER_LABELS[name]}</span></div>`).join("");
+
+function render(t) {
+  t = ((t % DURATION) + DURATION) % DURATION;
+  const index = t < one.end + FADE / 2 ? 0 : 1;
+  const s = SCENES[index];
+  const fadeIn = index === 0 ? ramp(t, 0, 0.3) : ramp(t, one.end + FADE / 2, two.start);
+  const fadeOut = index === 0 ? 1 - ramp(t, one.end, one.end + FADE / 2) : 1 - ramp(t, two.end, two.end + FADE / 2);
+  const visible = Math.min(fadeIn, fadeOut);
+
+  $("caption").textContent = CAPTIONS[index];
+  $("caption").style.opacity = visible;
+
+  const { lines, x, y, last } = screen(s.events, t);
+  $("screen").innerHTML = lines.map((line) => `<div class="row">${html(line)}</div>`).join("");
+  $("screen").style.opacity = visible;
+  const idle = t - last;
+  const on = idle < 0.5 || Math.floor((idle - 0.5) * 1.6) % 2 === 0;
+  Object.assign($("cursor").style, {
+    left: `${PAD_X + x * CHAR}px`, top: `${PAD_TOP + y * LINE + 2.5}px`, opacity: on ? visible : 0,
+  });
+
+  const shown = index === 1 ? ease(ramp(t, two.done + 0.2, two.done + 0.8)) * fadeOut : 0;
+  const created = lines.findIndex((line) => line.map((c) => c?.ch ?? " ").join("").startsWith("Created "));
+  const term = $("term").getBoundingClientRect();
+  const fromX = term.left + PAD_X + CHAR * ("Created ".length + SHOWN_PATH.length - 2.5), fromY = term.top + PAD_TOP + (created + 1) * LINE + 2;
+  const tree = $("tree");
+  const treeH = 28 + (folders.length + 1) * 29;
+  const treeX = term.right - 440 + 60, treeY = Math.min(term.bottom - treeH + 30, fromY + 90);
+  Object.assign(tree.style, { left: `${treeX}px`, top: `${treeY + (1 - shown) * 14}px`, height: `${treeH}px`, opacity: shown });
+
+  const toY = treeY + 29 + 14 / 2 + (1 - shown) * 14;
+  const d = `M ${fromX} ${fromY} C ${fromX} ${toY}, ${fromX + 40} ${toY}, ${treeX} ${toY}`;
+  for (const id of ["halo", "line"]) {
+    const path = $(id);
+    path.setAttribute("d", d);
+    const length = path.getTotalLength();
+    path.style.strokeDasharray = length;
+    path.style.strokeDashoffset = length * (1 - ease(ramp(t, two.done + 0.1, two.done + 0.7)));
+    path.style.opacity = (id === "halo" ? 0.3 : 1) * fadeOut * (created >= 0 && index === 1 ? 1 : 0);
+  }
+  const wired = created >= 0 && index === 1 && t > two.done + 0.1 ? fadeOut : 0;
+  $("from").setAttribute("cx", fromX); $("from").setAttribute("cy", fromY); $("from").style.opacity = wired;
+  $("to").setAttribute("cx", treeX); $("to").setAttribute("cy", toY); $("to").style.opacity = wired * shown;
+}
+
+if (params.has("play")) {
+  const begin = performance.now();
+  const loop = () => { render((performance.now() - begin) / 1000); requestAnimationFrame(loop); };
+  loop();
+} else {
+  render(Number(params.get("t") || 0));
+}
+</script>
+</body>
+</html>
