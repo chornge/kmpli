@@ -1,9 +1,13 @@
 package io.chornge.kmpli
 
+import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.runBlocking
 import okio.Path.Companion.toPath
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 // The probe is Linux-only behavior, so its gate is a parameter: these run on whichever host builds.
 class PlatformNativeTest {
@@ -82,5 +86,23 @@ class PlatformNativeTest {
             linuxCaFile(candidates = listOf(onDisk), env = { null }, onLinux = false),
             "macOS and Windows resolve trust through the OS, so nothing should be returned"
         )
+    }
+
+    @Test
+    fun aDownloadAtTheLimitIsKept() {
+        val body = runBlocking { ByteReadChannel(ByteArray(MEGABYTE)).readAtMost(MEGABYTE.toLong(), "example.com") }
+        assertEquals(MEGABYTE, body.size)
+    }
+
+    @Test
+    fun aDownloadPastTheLimitIsStopped() {
+        val failure = assertFailsWith<GenerationException> {
+            runBlocking { ByteReadChannel(ByteArray(MEGABYTE + 1)).readAtMost(MEGABYTE.toLong(), "example.com") }
+        }
+        assertTrue(failure.message!!.startsWith("example.com sent more than 1 MB"), failure.message)
+    }
+
+    private companion object {
+        const val MEGABYTE = 1024 * 1024
     }
 }

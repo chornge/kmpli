@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   damaged archive is now reported as not a usable zip archive, with the reason. The two cases
   that got through were an uncompressed entry whose two recorded sizes differ, and an offset
   close to 2 GB, which overflowed the check meant to catch it
+- A download is limited to 64 MB, and a larger response stops the run with an error naming the
+  host. The whole response was read into memory before, however large. Project archives are
+  about 1 MB
 
 ### Changed
 
