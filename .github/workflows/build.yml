@@ -72,7 +72,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-24.04
+            target: LinuxX64
+          - os: macos-latest
+            target: MacosArm64
+          - os: windows-latest
+            target: MingwX64
 
     steps:
       - name: Checkout
@@ -84,23 +90,24 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
+      # The Build job for the same target shares these keys and restores what this job saves.
       - name: Cache Gradle
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-${{ runner.arch }}-test-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
+          key: ${{ runner.os }}-${{ matrix.target }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-test-gradle-
+            ${{ runner.os }}-${{ matrix.target }}-gradle-
 
       - name: Cache Kotlin/Native
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.konan
-          key: ${{ runner.os }}-${{ runner.arch }}-test-konan-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          key: ${{ runner.os }}-${{ matrix.target }}-konan-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-test-konan-
+            ${{ runner.os }}-${{ matrix.target }}-konan-
 
       - name: Linux Dependencies
         if: runner.os == 'Linux'
@@ -127,6 +134,12 @@ jobs:
       - name: Test
         shell: bash
         run: ./gradlew allTests
+
+      # The daemon keeps lock files open under ~/.gradle/caches, and Windows cannot archive them.
+      - name: Stop Gradle
+        if: runner.os == 'Windows'
+        shell: bash
+        run: ./gradlew --stop
 
   build:
     name: Build (${{ matrix.target }})
@@ -237,6 +250,11 @@ jobs:
       - name: Build
         shell: bash
         run: ./gradlew compileKotlin${{ matrix.target }} linkReleaseExecutable${{ matrix.target }}
+
+      - name: Stop Gradle
+        if: runner.os == 'Windows'
+        shell: bash
+        run: ./gradlew --stop
 
       # The unit tests stub the network, so this is the only coverage of real downloads, TLS,
       # extraction and rewriting. The aarch64 binary cannot run here; it has its own job.
