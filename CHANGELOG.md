@@ -253,7 +253,7 @@ under Semantic Versioning called for 2.0.0 rather than 1.8.0.
   host every test of it would otherwise pass without executing anything
 - detekt's `TooManyFunctions.thresholdInFiles` raised to 15, matching `thresholdInClasses`.
   Hoisting took `PlatformNative.kt` from 5 top-level functions to 12, and the comment in
-  `config/detekt.yml` already explains why decomposition should not be penalised by the default
+  `config/detekt.yml` already explains why decomposition should not be penalized by the default
 
 ## [1.7.3] - 2026-10-27
 
@@ -263,7 +263,7 @@ under Semantic Versioning called for 2.0.0 rather than 1.8.0.
   `version` and `revision`. `source` is the one that matters on GHCR, because it is what links the
   package to this repository rather than leaving the link inferred from whichever Actions run
   happened to push it. `version` and `revision` are passed in by the release workflow and default
-  to `dev` and `unknown`, so a local `docker build` still produces a labelled image
+  to `dev` and `unknown`, so a local `docker build` still produces a labeled image
 
 ## [1.7.2] - 2026-10-26
 
@@ -283,7 +283,7 @@ under Semantic Versioning called for 2.0.0 rather than 1.8.0.
 
 - The wizard exited 0 when its input ran out, having generated nothing. `docker run` without
   `-it` hit this every time: it printed `? Choice:`, reached end of input, and reported success.
-  Running out of input and cancelling both end the wizard with no result, but they now mean
+  Running out of input and canceling both end the wizard with no result, but they now mean
   different things. Cancelling is still a clean exit, because it is a choice; exhausted input
   exits 1 and says to pass flags or attach a terminal. This was never Docker-specific, and
   `kmpli < /dev/null` in any script had the same problem
@@ -295,7 +295,7 @@ under Semantic Versioning called for 2.0.0 rather than 1.8.0.
 - `copyBinariesToDist`, along with the `nativeTargets` list that existed only to feed it. Nothing
   referenced the task, and it was broken two ways: `into()` was called once per target inside the
   loop, but it sets a single destination, so the last call won and every target's binary landed in
-  `build/dist/MingwX64`. The target names were also capitalised (`MacosX64`) while Kotlin writes
+  `build/dist/MingwX64`. The target names were also capitalized (`MacosX64`) while Kotlin writes
   `macosX64`, so it only resolved at all on a case-insensitive filesystem and would have silently
   copied nothing on a Linux runner. `release.yml` stages its own binaries, so nothing is lost
 - The `tasks.matching { it.name == "linuxArm64Test" }.configureEach { enabled = false }` guard. It
@@ -404,7 +404,7 @@ under Semantic Versioning called for 2.0.0 rather than 1.8.0.
 - `kmpli-source.zip` is now listed under Manual Download in the generated release notes. It was
   already attached to every release but undocumented
 - Tests that drive the TUI wizard end to end over its numbered-prompt path, covering template
-  selection, defaults, declining tests, back navigation, cancelling, and exhausted input (#27)
+  selection, defaults, declining tests, back navigation, canceling, and exhausted input (#27)
 - `--build-system` for `--platforms` generation, accepting `gradle` (the default) or `kotlin` for
   the Kotlin Toolchain. The wizard offers the same choice when generating from platforms. It has
   no effect with `--template`, since each template id already names its build system (#35)
@@ -412,7 +412,7 @@ under Semantic Versioning called for 2.0.0 rather than 1.8.0.
 ### Changed
 
 - `TuiWizard` takes an optional `interactive` flag, defaulting to probing the terminal exactly as
-  before. The numbered-prompt fallback is real behaviour on terminals without raw mode and was
+  before. The numbered-prompt fallback is real behavior on terminals without raw mode and was
   otherwise unreachable in a test, because a recording terminal reports raw mode as supported and
   then never emits a key event
 
