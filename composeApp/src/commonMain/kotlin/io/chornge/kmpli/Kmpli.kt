@@ -180,7 +180,7 @@ class Kmpli(
             put("template_id", JsonPrimitive("kmt"))
             put("targets", targets)
             if (tests) put("include_tests", JsonPrimitive(true))
-            // Omitted at the default, as the web wizard does, so Gradle URLs keep their established shape.
+            // Omitted at the default, as the web wizard does.
             if (buildSystem != BuildSystem.GRADLE) put("build_system", JsonPrimitive(buildSystem.id))
         }
 

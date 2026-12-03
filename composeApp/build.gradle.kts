@@ -7,7 +7,8 @@ val host = org.jetbrains.kotlin.konan.target.HostManager.host
 // exist on Windows, so every HTTPS request fails with CURLE_PEER_FAILED_VERIFICATION no matter
 // what the user has installed. ktor exposes only sslVerify, caInfo and caPath on its Curl
 // engine, with no way to reach CURLSSLOPT_NATIVE_CA, so the Windows certificate store cannot be
-// selected from here. Windows therefore stays on the last Schannel release.
+// selected from here. Windows therefore stays on `ktorWindows` in gradle/libs.versions.toml, a
+// release from before that change.
 //
 // Every other host takes 3.3.3, where the linux_arm64 libcurl is built without SSH support. The
 // 3.0.x builds reference libssh directly, which Debian does not ship, and that made the

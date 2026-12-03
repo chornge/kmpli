@@ -50,7 +50,8 @@ class ProjectRulesTest {
         }
     }
 
-    // The resource package comes from the name, so `import class.shared.generated.resources.Res`.
+    // The resource package comes from the name, and `import class.shared.generated.resources.Res`
+    // does not compile.
     @Test
     fun names_cannotMakeAKeywordTheResourcePackageOfAComposeProject() {
         val appTemplate = ProjectSource.FromTemplate(Template.SharedUi)
@@ -85,7 +86,7 @@ class ProjectRulesTest {
         }
     }
 
-    // "Project ID must contain at least one '.' separator"
+    // kmp.jetbrains.com answers "Project ID must contain at least one '.' separator" for this.
     @Test
     fun packageIds_needAtLeastTwoSegments() {
         assertTrue(ProjectRules.packageIdError("app")!!.contains("at least one '.'"))

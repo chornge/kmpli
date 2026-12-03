@@ -12,12 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The README animation is redrawn in light and dark, in the style of the social preview. It now
   shows the current wizard, and a second session in which one command with `--platforms`
   creates a project. Both sessions are recorded from the release binary by
-  `docs/demo/record.py` and drawn by `docs/demo/demo.html`, which replaces
+  `docs/demo/record.py` and drawn by `docs/demo/demo.html`, which together replace
   `scripts/record-demo.py` and the asciinema cast
 
 ## [1.8.2] - 2026-12-02
 
-Fixes six small problems an audit of v1.8.1 found. Worth upgrading if you use the wizard,
+Fixes six small problems found in v1.8.1. Worth upgrading if you use the wizard,
 `--git` or `--output`, or name a Compose project after a Java or Kotlin keyword.
 
 ### Fixed
@@ -46,7 +46,7 @@ Fixes six small problems an audit of v1.8.1 found. Worth upgrading if you use th
 
 ## [1.8.1] - 2026-12-01
 
-Fixes four problems an audit of v1.8.0 found. Worth upgrading if you use `--force`, interrupt
+Fixes four problems found in v1.8.0. Worth upgrading if you use `--force`, interrupt
 kmpli, or read its output from a script.
 
 ### Fixed
@@ -252,8 +252,8 @@ under Semantic Versioning called for 2.0.0 rather than 1.8.0.
   gate is the one that matters: the probe returns early off Linux, so on a macOS or Windows build
   host every test of it would otherwise pass without executing anything
 - detekt's `TooManyFunctions.thresholdInFiles` raised to 15, matching `thresholdInClasses`.
-  Hoisting took `PlatformNative.kt` from 5 top-level functions to 12, and the existing comment
-  already explains why decomposition should not be penalised by the default
+  Hoisting took `PlatformNative.kt` from 5 top-level functions to 12, and the comment in
+  `config/detekt.yml` already explains why decomposition should not be penalised by the default
 
 ## [1.7.3] - 2026-10-27
 

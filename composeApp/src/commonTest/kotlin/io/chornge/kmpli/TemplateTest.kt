@@ -15,7 +15,7 @@ class TemplateTest {
         }
     }
 
-    // A branch name in the URL would make the download mutable again.
+    // A branch name in the URL would make the download mutable.
     @Test
     fun everyTemplateDownloadsItsCommitNotItsBranch() {
         for (template in Template.all) {

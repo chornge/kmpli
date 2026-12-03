@@ -38,9 +38,9 @@ private val BUNDLE_ID_LINE =
  * Replaces every occurrence of each key with its value in one left-to-right pass, preferring the
  * longest key, and never inside a URL.
  *
- * One pass matters: a replacement may contain another key, as when the new package ID extends
- * the old group, and a second pass would rewrite it again. URLs are skipped because they point
- * at the upstream repository, which keeps its name.
+ * One pass matters: a replacement may contain another key, as when the project's package ID
+ * extends the template's group, and a second pass would rewrite it again. URLs are skipped
+ * because they point at the upstream repository, which keeps its name.
  */
 internal fun replaceOutsideUrls(text: String, replacements: List<Pair<String, String>>): String {
     val keys = replacements.filter { it.first.isNotEmpty() }.sortedByDescending { it.first.length }

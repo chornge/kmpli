@@ -1,5 +1,5 @@
 // Renders demo.html into docs/kmpli-<theme>.gif, one frame at a time through Chrome's
-// DevTools protocol, so the result does not depend on how fast this machine is.
+// DevTools protocol, so the result does not depend on how fast the machine running it is.
 //
 //   node render.mjs                     both themes, the full loop
 //   node render.mjs --at 1.2,5.5 out/   only those moments, as PNGs, for checking a change
