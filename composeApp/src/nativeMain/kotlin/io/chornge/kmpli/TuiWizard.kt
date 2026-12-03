@@ -11,6 +11,7 @@ import com.github.ajalt.mordant.terminal.Terminal
 import okio.FileSystem
 import okio.Path.Companion.toPath
 
+@Suppress("TooManyFunctions")
 class TuiWizard(
     private val terminal: Terminal = Terminal(),
     // Injectable because a TerminalRecorder reports raw mode as supported and then never sends a
@@ -69,6 +70,8 @@ class TuiWizard(
 
     private var result: ProjectRequest? = null
 
+    private var editing = false
+
     /** Returns the project to create, or null when the user cancels or input runs out. */
     fun run(): ProjectRequest? {
         terminal.println()
@@ -87,23 +90,32 @@ class TuiWizard(
         val usingTemplate = template != null
         return when (step) {
             Step.START -> promptStart()
-            Step.TEMPLATE -> promptTemplate().then(Step.START) { template = it; Step.NAME }
-            Step.PLATFORMS -> promptPlatforms().then(Step.START) { platforms = it; Step.NAME }
+            Step.TEMPLATE -> promptTemplate().then(Step.START) { template = it; afterSource() }
+            Step.PLATFORMS -> promptPlatforms().then(Step.START) { platforms = it; afterSource() }
             Step.NAME -> promptProjectName().then(if (usingTemplate) Step.TEMPLATE else Step.PLATFORMS) {
                 projectName = it
-                Step.PACKAGE
+                reviewOr(Step.PACKAGE)
             }
             Step.PACKAGE -> promptPackageId().then(Step.NAME) {
                 // Accepting the suggestion keeps it derived, so renaming the project later updates it.
                 packageId = it.takeUnless { id -> id == ProjectRules.defaultPackageId(resolvedName) }.orEmpty()
-                if (usingTemplate) Step.CONFIRM else Step.TESTS
+                reviewOr(if (usingTemplate) Step.CONFIRM else Step.TESTS)
             }
-            Step.TESTS -> promptIncludeTests().then(Step.PACKAGE) { includeTests = it; Step.BUILD }
+            Step.TESTS -> promptIncludeTests().then(Step.PACKAGE) { includeTests = it; reviewOr(Step.BUILD) }
             Step.BUILD -> promptBuildSystem().then(Step.TESTS) { buildSystem = it; Step.CONFIRM }
-            Step.CONFIRM -> promptConfirmation(request()).then(if (usingTemplate) Step.PACKAGE else Step.BUILD) {
-                result = request()
-                null
-            }
+            Step.CONFIRM -> promptConfirmation(request())
+            Step.EDIT -> promptEdit()
+        }
+    }
+
+    private fun reviewOr(step: Step): Step = if (editing) Step.CONFIRM else step
+
+    private fun afterSource(): Step {
+        val problem = if (editing) ProjectRules.resourcePackageError(resolvedName, request().source) else null
+        return when {
+            !editing -> Step.NAME
+            problem == null -> Step.CONFIRM
+            else -> Step.NAME.also { terminal.println(danger("  ✗ $problem")) }
         }
     }
 
@@ -243,7 +255,8 @@ class TuiWizard(
         }
     }
 
-    private fun promptConfirmation(request: ProjectRequest): NavResult<Unit> {
+    private fun promptConfirmation(request: ProjectRequest): Step? {
+        editing = false
         terminal.println()
         terminal.println(bold("  Review your project"))
         terminal.println()
@@ -271,9 +284,31 @@ class TuiWizard(
         terminal.println()
 
         return when (input.choose(listOf("Create project", "Edit settings", "Cancel"))) {
-            0 -> NavResult.Next(Unit)
-            1 -> NavResult.Back
-            else -> NavResult.Cancel
+            0 -> null.also { result = request }
+            1 -> Step.EDIT
+            else -> null
+        }
+    }
+
+    private fun promptEdit(): Step? {
+        terminal.println()
+        terminal.println(bold("  Edit a setting"))
+        terminal.println()
+        val settings = if (template != null) {
+            listOf("Name" to Step.NAME, "Package" to Step.PACKAGE, "Template" to Step.TEMPLATE)
+        } else {
+            listOf(
+                "Name" to Step.NAME,
+                "Package" to Step.PACKAGE,
+                "Platforms" to Step.PLATFORMS,
+                "Build" to Step.BUILD,
+                "Tests" to Step.TESTS
+            )
+        }
+        return when (val index = input.choose(settings.map { it.first } + BACK_OPTION)) {
+            null -> null
+            settings.size -> Step.CONFIRM
+            else -> settings[index].second.also { editing = true }
         }
     }
 
@@ -290,7 +325,7 @@ private sealed class NavResult<out T> {
     data object Cancel : NavResult<Nothing>()
 }
 
-private enum class Step { START, TEMPLATE, PLATFORMS, NAME, PACKAGE, TESTS, BUILD, CONFIRM }
+private enum class Step { START, TEMPLATE, PLATFORMS, NAME, PACKAGE, TESTS, BUILD, CONFIRM, EDIT }
 
 private inline fun <T> NavResult<T>.then(back: Step, next: (T) -> Step?): Step? = when (this) {
     is NavResult.Next -> next(value)

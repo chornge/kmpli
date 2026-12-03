@@ -63,14 +63,14 @@ class TuiWizardFlowTest {
 
     @Test
     fun anAcceptedDefaultPackageIdFollowsARenameFromTheSummary() {
-        // Accept the suggested ID, then go back from the summary to the name and change it.
-        val result = run("1", "3", "First", "", "2", "<", "Second", "", "1").result
+        // Accept the suggested ID, then edit the name from the summary.
+        val result = run("1", "3", "First", "", "2", "1", "Second", "1").result
         assertEquals("org.cmp.second", result?.packageId)
     }
 
     @Test
     fun aTypedPackageIdSurvivesARename() {
-        val result = run("1", "3", "First", "com.acme.mine", "2", "<", "Second", "", "1").result
+        val result = run("1", "3", "First", "com.acme.mine", "2", "1", "Second", "1").result
         assertEquals("com.acme.mine", result?.packageId)
     }
 
@@ -79,6 +79,46 @@ class TuiWizardFlowTest {
         val run = run("1", "3", "<", "1", "MyApp", "com.acme.app", "1")
         assertEquals(Template.SharedUi, run.result.template)
         assertTrue(run.output.split("Pick a template").size > 2, "the template prompt should reappear")
+    }
+
+    // --- editing from the summary ------------------------------------------------------
+    // The edit list is numbered Name 1, Package 2, Template 3, Back 4 for a template.
+
+    @Test
+    fun anEditedNameGoesStraightBackToTheSummary() {
+        val run = run("1", "3", "First", "com.acme.app", "2", "1", "Second", "1")
+        assertEquals(ProjectRequest("Second", "com.acme.app", ProjectSource.FromTemplate(Template.Library)), run.result)
+        assertEquals(1, run.output.split("Pick a template").size - 1, "the template must not be asked again")
+        assertEquals(2, run.output.split("Review your project").size - 1, run.output)
+    }
+
+    @Test
+    fun anEditedTemplateKeepsTheNameAndPackage() {
+        val run = run("1", "3", "MyApp", "com.acme.app", "2", "3", "1", "1")
+        assertEquals(ProjectRequest("MyApp", "com.acme.app", ProjectSource.FromTemplate(Template.SharedUi)), run.result)
+    }
+
+    @Test
+    fun aTemplateThatCannotUseTheNameAsksForAnother() {
+        // The library has no Compose resources, so it accepts a keyword name the app templates refuse.
+        val run = run("1", "3", "Class", "com.acme.app", "2", "3", "1", "MyApp", "1")
+        assertEquals(ProjectRequest("MyApp", "com.acme.app", ProjectSource.FromTemplate(Template.SharedUi)), run.result)
+        assertTrue(run.output.contains("keyword"), run.output)
+    }
+
+    @Test
+    fun backFromTheEditListChangesNothing() {
+        val run = run("1", "3", "MyApp", "com.acme.app", "2", "4", "1")
+        assertEquals(ProjectRequest("MyApp", "com.acme.app", ProjectSource.FromTemplate(Template.Library)), run.result)
+    }
+
+    @Test
+    fun goingBackDuringAnEditCanSwitchToPlatforms() {
+        // Edit the template, go back from it to the start, and pick platforms instead.
+        val result = run("1", "3", "MyApp", "com.acme.app", "2", "3", "6", "2", "6", "1").result
+        assertEquals("MyApp", result?.name)
+        assertEquals("com.acme.app", result?.packageId)
+        assertEquals(ProjectRules.parsePlatforms(null), result.platforms?.platforms)
     }
 
     @Test
@@ -184,6 +224,16 @@ class TuiWizardFlowTest {
         val run = run("2", "2", "2", "q")
         assertNull(run.result)
         assertFalse(run.exhausted, "quitting is a choice, not missing input")
+    }
+
+    @Test
+    fun anEditedPlatformSettingGoesStraightBackToTheSummary() {
+        // The edit list for platforms is Name 1, Package 2, Platforms 3, Build 4, Tests 5, Back 6.
+        val run = run("2", "6", "MyApp", "com.acme.app", "1", "1", "2", "5", "2", "1")
+        assertEquals(false, run.result.platforms?.includeTests)
+        assertEquals(BuildSystem.GRADLE, run.result.platforms?.buildSystem)
+        assertEquals("com.acme.app", run.result?.packageId)
+        assertEquals(1, run.output.split("Build system").size - 1, "the build system must not be asked again")
     }
 
     @Test
