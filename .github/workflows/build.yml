@@ -135,6 +135,12 @@ jobs:
         shell: bash
         run: ./gradlew allTests
 
+      # The daemon keeps lock files open under ~/.gradle/caches, and Windows cannot archive them.
+      - name: Stop Gradle
+        if: runner.os == 'Windows'
+        shell: bash
+        run: ./gradlew --stop
+
   build:
     name: Build (${{ matrix.target }})
     needs: test
@@ -244,6 +250,11 @@ jobs:
       - name: Build
         shell: bash
         run: ./gradlew compileKotlin${{ matrix.target }} linkReleaseExecutable${{ matrix.target }}
+
+      - name: Stop Gradle
+        if: runner.os == 'Windows'
+        shell: bash
+        run: ./gradlew --stop
 
       # The unit tests stub the network, so this is the only coverage of real downloads, TLS,
       # extraction and rewriting. The aarch64 binary cannot run here; it has its own job.
