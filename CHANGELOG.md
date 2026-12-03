@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--template` run until a release with new pins. `scripts/template_pins.py hash` computes the
   same value, and the daily Upstream Check verifies it. Archives cached by earlier versions are
   the same files, so they still verify
+- The daily Upstream Check builds each generated project for Android and the iOS simulator as
+  well as the JVM, the iOS app through its generated Xcode project. It compiled only the JVM side
+  before, so a template or generator change that broke only Android or iOS went unreported
 - The README animation is redrawn in light and dark, in the style of the social preview. It now
   shows the current wizard, and a second session in which one command with `--platforms`
   creates a project. Both sessions are recorded from the release binary by
