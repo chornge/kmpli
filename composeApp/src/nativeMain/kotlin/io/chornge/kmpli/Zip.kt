@@ -53,7 +53,7 @@ internal object Zip {
         var at = zip.u32(end + 16).toSize("central directory offset")
 
         return List(count) {
-            if (at + 46 > zip.size || zip.int32(at) != CENTRAL_DIRECTORY_HEADER) corrupt("bad central directory")
+            if (at > zip.size - 46 || zip.int32(at) != CENTRAL_DIRECTORY_HEADER) corrupt("bad central directory")
             if (zip.u16(at + 8) and 1 != 0) corrupt("encrypted entries are not supported")
             val nameLength = zip.u16(at + 28)
             if (at + 46 + nameLength > zip.size) corrupt("bad central directory")
@@ -74,12 +74,16 @@ internal object Zip {
         val crc = zip.int32(entry.header + 16)
         val compressedSize = zip.u32(entry.header + 20).toSize("entry")
         val local = zip.u32(entry.header + 42).toSize("entry offset")
-        if (local + 30 > zip.size || zip.int32(local) != LOCAL_FILE_HEADER) corrupt("bad header for ${entry.name}")
+        if (local > zip.size - 30 || zip.int32(local) != LOCAL_FILE_HEADER) corrupt("bad header for ${entry.name}")
         val start = local + 30 + zip.u16(local + 26) + zip.u16(local + 28)
         if (start.toLong() + compressedSize > zip.size) corrupt("${entry.name} is truncated")
 
         val data = when (method) {
-            STORED -> zip.copyOfRange(start, start + entry.size)
+            STORED -> if (entry.size == compressedSize) {
+                zip.copyOfRange(start, start + entry.size)
+            } else {
+                corrupt("the sizes recorded for ${entry.name} disagree")
+            }
             DEFLATED -> inflateRaw(zip, start, compressedSize, entry.size)
             else -> corrupt("${entry.name} uses unsupported compression method $method")
         }
