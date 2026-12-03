@@ -26,6 +26,8 @@ import platform.zlib.inflateInit2_
 import platform.zlib.z_stream
 import platform.zlib.zlibVersion
 
+internal actual fun archiveContentSha256(archive: ByteArray): String = Zip.contentSha256(archive)
+
 internal object Zip {
     private const val END_OF_CENTRAL_DIRECTORY = 0x06054b50
     private const val CENTRAL_DIRECTORY_HEADER = 0x02014b50
@@ -86,9 +88,44 @@ internal object Zip {
     }
 
     fun safeSegments(name: String): List<String>? {
-        val unsafe = name.startsWith("/") || name.any { it == '\\' || it == ':' || it == '\u0000' }
+        val unsafe = name.startsWith("/") || name.any { it == '\\' || it == ':' || it == '\u0000' || it == '\n' }
         val segments = name.split('/').filter { it.isNotEmpty() && it != "." }
         return if (unsafe || ".." in segments) null else segments
+    }
+
+    /**
+     * What a template is pinned to: the SHA-256 of the archive's files rather than of its bytes, so
+     * a change in how GitHub builds archives leaves it unchanged. scripts/template_pins.py computes
+     * the same value.
+     *
+     * Each regular file inside the archive's top-level folder contributes the line
+     * `<SHA-256 of its content>  <path>\n`, with the path relative to that folder and joined with
+     * '/'. The lines are sorted by the UTF-8 bytes of their paths, and the value is the SHA-256 of
+     * all of them together. Directories and symbolic links, which [extract] never writes, are
+     * left out.
+     */
+    fun contentSha256(zip: ByteArray): String {
+        val files = entries(zip).filterNot { it.isDirectory || it.isSymlink }
+        val total = files.sumOf { it.size.toLong() }
+        if (total > MAX_EXTRACTED_BYTES) corrupt("it would expand to $total bytes")
+
+        val lines = files.map { entry ->
+            val segments = safeSegments(entry.name)
+                ?: corrupt("entry '${entry.name}' would be written outside the project directory")
+            if (segments.size < 2) corrupt("'${entry.name}' is not inside a top-level folder")
+            val path = segments.drop(1).joinToString("/")
+            path.encodeToByteArray() to "${Sha256.hex(read(zip, entry))}  $path\n"
+        }
+        val manifest = lines.sortedWith { a, b -> compareUnsigned(a.first, b.first) }.joinToString("") { it.second }
+        return Sha256.hex(manifest.encodeToByteArray())
+    }
+
+    private fun compareUnsigned(a: ByteArray, b: ByteArray): Int {
+        for (i in 0 until minOf(a.size, b.size)) {
+            val order = (a[i].toInt() and 0xff).compareTo(b[i].toInt() and 0xff)
+            if (order != 0) return order
+        }
+        return a.size.compareTo(b.size)
     }
 
     /**

@@ -25,9 +25,9 @@ cannot:
 - **Scripting and CI.** Generate a project inside a pipeline, a Makefile, or a setup script. Errors
   go to stderr with a distinct exit code, and nothing is written unless generation succeeds.
 - **Reproducible templates.** Every `--template` is pinned to an exact upstream commit and checked
-  against a SHA-256 before it is used, so the same command produces the same project until a new
-  kmpli release moves the pin. `--platforms` projects come from JetBrains' live wizard, so they
-  follow whatever kmp.jetbrains.com generates that day.
+  against a SHA-256 of its files before it is used, so the same command produces the same project
+  until a new kmpli release moves the pin. `--platforms` projects come from JetBrains' live
+  wizard, so they follow whatever kmp.jetbrains.com generates that day.
 - **Offline once cached.** `kmpli --prefetch` stores every pinned template, and `--offline`
   generates from that cache without touching the network.
 - **Staying in the terminal.** An interactive wizard is also available.
@@ -475,8 +475,9 @@ bundle ID, which the generator copies straight from the package ID, underscores 
 ### Offline use
 
 Template archives are cached under `~/.kmpli/cache` (`%USERPROFILE%\.kmpli\cache` on Windows),
-named after the commit they were pinned to, and checked against their SHA-256 every time they are
-used. Any `--template` run fills the cache, and a cached template is never downloaded again.
+named after the commit they were pinned to, and checked against the SHA-256 of their files every
+time they are used. Any `--template` run fills the cache, and a cached template is never
+downloaded again.
 
 ```bash
 kmpli --prefetch

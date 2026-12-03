@@ -2,6 +2,9 @@
 
 package io.chornge.kmpli
 
+/** The SHA-256 a template is pinned to, of [archive]'s files rather than its bytes. */
+internal expect fun archiveContentSha256(archive: ByteArray): String
+
 internal object Sha256 {
     private val ROUND_CONSTANTS: IntArray = (
         "428a2f98 71374491 b5c0fbcf e9b5dba5 3956c25b 59f111f1 923f82a4 ab1c5ed5 " +

@@ -16,8 +16,9 @@ permissions:
   contents: read
 
 jobs:
-  # Every pinned archive must still download and hash to its pin. A mismatch means GitHub
-  # changed how it builds archives, and every user's --template is failing.
+  # Every pinned archive must still download and hold the files its pin hashes. A mismatch means
+  # the archive GitHub serves for that commit changed what it holds, and every user's --template
+  # is failing.
   pins:
     name: Template pins
     runs-on: ubuntu-24.04
@@ -32,13 +33,15 @@ jobs:
         id: moved
         run: |
           set -euo pipefail
+          content_sha256() {
+            curl -fsSL --max-time 60 "https://codeload.github.com/$1/zip/$2" | python3 scripts/template_pins.py hash -
+          }
           rc=0
           : > moved.txt
           while read -r id repo branch commit sha256; do
-            actual=$(curl -fsSL --max-time 60 "https://codeload.github.com/$repo/zip/$commit" | sha256sum | cut -d ' ' -f 1) \
-              || actual="a failed download"
+            actual=$(content_sha256 "$repo" "$commit") || actual="a failed download"
             if [ "$actual" != "$sha256" ]; then
-              echo "::error::$id: the archive of pinned commit $commit hashes to $actual, not $sha256"
+              echo "::error::$id: the files of pinned commit $commit hash to $actual, not $sha256"
               rc=1
             fi
 
@@ -47,7 +50,7 @@ jobs:
               echo "::error::$id: branch $branch of $repo no longer exists"
               rc=1
             elif [ "$head" != "$commit" ]; then
-              if new_sha=$(curl -fsSL --max-time 60 "https://codeload.github.com/$repo/zip/$head" | sha256sum | cut -d ' ' -f 1); then
+              if new_sha=$(content_sha256 "$repo" "$head"); then
                 echo "$id moved: $commit -> $head"
                 echo "$id $repo $branch $head $new_sha" >> moved.txt
               else
@@ -266,7 +269,7 @@ jobs:
             echo ""
             echo "## What changes"
             echo ""
-            echo "Each pin in \`Template.kt\` moves to the new commit and the SHA-256 of its archive."
+            echo "Each pin in \`Template.kt\` moves to the new commit and the SHA-256 of its files."
             echo ""
             echo "## Testing"
             echo ""
@@ -314,7 +317,7 @@ jobs:
 
           It checks what kmpli does not control:
 
-          - every pinned template archive still downloads and matches its SHA-256
+          - every pinned template archive still downloads and holds the files its SHA-256 pins
           - the latest released binary still generates from kmp.jetbrains.com and every template
           - a project generated from each template, and from one generator spec, still builds
           - a moved template branch could be repinned and its new archive builds
