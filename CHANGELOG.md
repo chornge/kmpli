@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-03
+
+The wizard's "Edit settings" goes straight to the setting picked instead of stepping back one
+prompt at a time. Template pins cover a template's files rather than the zip GitHub serves, so
+a change in how GitHub builds archives can no longer make every `--template` run fail. A damaged
+archive is always reported as damaged, and a download stops at 64 MB. Worth upgrading if you use
+the wizard or `--template`.
+
 ### Fixed
 
 - A damaged zip archive could end a run with an error such as
