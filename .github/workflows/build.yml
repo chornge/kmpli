@@ -1,17 +1,22 @@
 name: Build
 
-# Runs on pull requests to main and on demand. Actions are pinned to commit SHAs, with the
-# release they correspond to in a trailing comment.
+# Runs on pull requests to main, on pushes to main and on demand. Actions are pinned to commit
+# SHAs, with the release they correspond to in a trailing comment.
 on:
   # No paths-ignore: a path-filtered workflow never reports the required `build` check, so a
   # documentation-only pull request could not merge without bypassing the ruleset.
   pull_request:
     branches: [main]
+  # Saves the caches that pull requests and release tags restore: a pull request's own caches are
+  # visible only to that pull request, so without these every run downloads every dependency.
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Not on main: a canceled run saves no caches.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -35,13 +40,18 @@ jobs:
         run: |
           set -eu
 
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "event is ${{ github.event_name }}; building everything"
+          before="${{ github.event.before }}"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            changed=$(git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD")
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ] \
+            && git cat-file -e "$before^{commit}" 2>/dev/null; then
+            changed=$(git diff --name-only "$before" HEAD)
+          else
+            echo "event is ${{ github.event_name }} on ${{ github.ref }}; building everything"
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          changed=$(git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD")
           echo "changed files:"
           printf '%s\n' "$changed" | sed 's/^/  /'
 
