@@ -10,7 +10,10 @@ Generate Kotlin and Compose Multiplatform projects from your terminal.
 A single native binary: no IDE, no browser, no JVM.
 
 <p align="center">
-  <img src="docs/demo.gif" alt="The kmpli interactive wizard generating a project" width="813">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/kmpli-dark.gif">
+    <img src="docs/kmpli-light.gif" width="820" alt="Two terminal sessions. In the first, kmpli's wizard picks the native-ui template, takes the name MyApp, accepts the suggested package, and creates the project. In the second, one kmpli command with --name, --pid and --platforms creates MyApp for Android, iOS with SwiftUI, and desktop, and its androidApp, iosApp, desktopApp, sharedUI and sharedLogic folders are listed.">
+  </picture>
 </p>
 
 ## Why a CLI
@@ -288,6 +291,10 @@ Run the binary you built directly, for example
 `composeApp/build/bin/macosArm64/releaseExecutable/kmpli.kexe --help`, or copy it onto your PATH
 with `make install`. The launcher never runs a local build: it only runs release binaries that
 match their published checksums.
+
+The animation at the top of this README replays a session that `docs/demo/record.py` records from
+the release binary, drawn by `docs/demo/demo.html`. Run `python3 docs/demo/record.py`, then
+`node docs/demo/render.mjs`, which needs Node 22, Chrome and ffmpeg.
 
 ## Usage
 
