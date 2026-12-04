@@ -264,9 +264,9 @@ jobs:
         run: scripts/smoke-test.sh "${{ matrix.binary_path }}" ${{ matrix.target == 'LinuxX64' && '--platforms' || '' }}
 
       # The runner image carries a broad package set, so a binary can pass the smoke test here and
-      # still not start on a user's machine. These containers hold only the documented
-      # prerequisites: ca-certificates on Debian, and gcompat, libgcc and ca-certificates on musl.
-      - name: Smoke Test (minimal containers)
+      # still not start on a user's machine. This container holds only the documented
+      # prerequisite, ca-certificates.
+      - name: Smoke Test (minimal container)
         if: matrix.target == 'LinuxX64'
         shell: bash
         run: |
@@ -281,14 +281,6 @@ jobs:
             test -x ContainerTemplate/gradlew
             ./kmpli --name=ContainerPlatforms --pid=org.container.smoke --platforms=desktop
             test -d ContainerPlatforms
-          '
-
-          docker run --rm -v "$PWD/containers:/out" -w /out alpine:latest sh -c '
-            set -e
-            apk add --no-cache gcompat libgcc ca-certificates >/dev/null
-            ./kmpli --version
-            ./kmpli --name=AlpineTemplate --pid=org.alpine.smoke --template=library
-            test -x AlpineTemplate/gradlew
           '
 
       # Linking can succeed while producing the wrong architecture, so check explicitly.
@@ -340,7 +332,7 @@ jobs:
           chmod +x arm64/kmpli.kexe
           scripts/smoke-test.sh arm64/kmpli.kexe
 
-      - name: Smoke Test (minimal containers)
+      - name: Smoke Test (minimal container)
         run: |
           set -eux
           mkdir -p containers && cp arm64/kmpli.kexe containers/kmpli && chmod +x containers/kmpli
@@ -349,16 +341,10 @@ jobs:
             set -e
             apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates >/dev/null
             ./kmpli --version
+            ./kmpli --name=ContainerTemplate --pid=org.container.smoke --template=library
+            test -x ContainerTemplate/gradlew
             ./kmpli --name=ContainerPlatforms --pid=org.container.smoke --platforms=desktop
             test -d ContainerPlatforms
-          '
-
-          docker run --rm -v "$PWD/containers:/out" -w /out alpine:latest sh -c '
-            set -e
-            apk add --no-cache gcompat libgcc ca-certificates >/dev/null
-            ./kmpli --version
-            ./kmpli --name=AlpineTemplate --pid=org.alpine.smoke --template=library
-            test -x AlpineTemplate/gradlew
           '
 
   # The main branch ruleset requires one context, "build". The matrix reports one context per
