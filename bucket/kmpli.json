@@ -1,12 +1,12 @@
 {
-  "version": "1.8.2",
+  "version": "1.9.0",
   "description": "Unofficial CLI/TUI to create KMP projects. Native binary. No JVM. Runs in CI.",
   "homepage": "https://github.com/chornge/kmpli",
   "license": "Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/chornge/kmpli/releases/download/v1.8.2/kmpli-windows-x64.exe",
-      "hash": "fcc8da840ac9cc24f06f58a880a8b7b27b183ce9a490d538c6567f1976f1dcde"
+      "url": "https://github.com/chornge/kmpli/releases/download/v1.9.0/kmpli-windows-x64.exe",
+      "hash": "29fe391ede7475ca2d13d49f68c86d7ef23e8a33958bb048e4a59973c79a481d"
     }
   },
   "bin": [
