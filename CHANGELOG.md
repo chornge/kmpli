@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Alpine and other musl systems are pointed to the Docker image instead of `gcompat`.** With
+  `gcompat`, kmpli starts but can stop partway and never exit: the Kotlin/Native runtime's locks
+  do nothing on musl, so its threads can miss a wakeup. In a loop of `--prefetch`, 58 of 60 runs
+  hung on aarch64 and 49 of 54 on x86_64; a single `--template` run hung about once in 400 on
+  aarch64. The README explains why kmpli cannot work around it, and CI no longer runs the Alpine
+  smoke tests, which passed only because they made one download each. The arm64 Debian container
+  now generates from `--template` as well, which only the Alpine container did before
+
 ## [1.9.0] - 2026-12-03
 
 The wizard's "Edit settings" goes straight to the setting picked instead of stepping back one

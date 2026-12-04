@@ -583,54 +583,41 @@ libcurl without SSH support and no longer reference it.
 
 ### Alpine, or any other musl-based distribution
 
-kmpli's Linux binaries are linked against glibc, so they do not run on musl **out of the box**.
-Building from source does not change that: Kotlin/Native links against its own bundled glibc
-sysroot, so a binary compiled on Alpine would still ask for glibc. Alpine's compatibility layer
-covers the gap, though, and that is the short answer below.
-
-**What it looks like.** The download succeeds, then the binary fails to start with a misleading
-message along the lines of:
-
-```
-sh: kmpli: not found
-```
-
-The file is there. What is missing is the dynamic loader it asks for. Confirm it with:
-
-```sh
-ls /lib64/ld-linux-x86-64.so.2
-# No such file or directory  ->  this is the problem
-```
-
-**What to do.** Install Alpine's glibc compatibility layer and run kmpli directly:
-
-```sh
-apk add gcompat libgcc ca-certificates
-```
-
-```sh
-kmpli --name="MyApp" --pid="com.acme.myapp" --platforms="android,ios"
-```
-
-Three packages, each for one reason. `gcompat` provides the loader and the glibc shim, `libgcc`
-provides `libgcc_s.so.1`, and `ca-certificates` provides the trust store kmpli verifies against.
-Nothing else is needed: zlib is already in the base image. Verified on `alpine:latest` on x86_64
-and aarch64 alike, and covered by CI on every pull request.
-
-One version note. Binaries up to v1.6.1 do not run on aarch64 musl at all: musl's loader
-rejects them with `Not a valid dynamic program`. Later builds link far less, needing nothing
-beyond zlib and glibc where v1.6.1 pulled in libcurl's whole dependency closure, and they load
-fine. x86_64 was never affected.
-
-`gcompat` is a compatibility shim rather than real glibc. If you would rather not depend on one,
-the published image sidesteps the question, since it is Debian-based regardless of your host:
+kmpli's Linux binaries are linked against glibc and do not run reliably on musl, even with
+Alpine's `gcompat` compatibility layer. Use the published image instead, which is Debian-based
+whatever your host is:
 
 ```sh
 docker run --rm -v "$PWD:/out" --user "$(id -u):$(id -g)" \
   ghcr.io/chornge/kmpli --name="MyApp" --pid="com.acme.myapp" --platforms="android,ios"
 ```
 
-Or run kmpli in a glibc container yourself, writing the project into the current directory:
+**What it looks like without gcompat.** The download succeeds, then the binary fails to start
+with a misleading message along the lines of:
+
+```
+sh: kmpli: not found
+```
+
+The file is there. What is missing is the dynamic loader it asks for:
+
+```sh
+ls /lib64/ld-linux-x86-64.so.2
+# No such file or directory  ->  this is the problem
+```
+
+**Why gcompat is not enough.** It gets the binary to start, but not to finish. The Kotlin/Native
+runtime inside kmpli is built with libstdc++, which turns its locks on only when the glibc-only
+symbol `__pthread_key_create` exists. musl and gcompat do not provide it, so every lock in the
+runtime does nothing, and its threads can wait for a wakeup that has already happened. kmpli
+then stops partway through and never exits, usually after "Verified SHA-256" or during
+`--prefetch`. In a loop of `--prefetch`, 58 of 60 runs hung on aarch64 and 49 of 54 on x86_64.
+Providing the symbol does not help: the runtime's locks then run on musl's mutexes with the
+initial values glibc uses, and kmpli deadlocks before it prints anything. Building from source
+does not change any of this, because Kotlin/Native links against its own glibc sysroot.
+
+To use a glibc container of your own instead of the image, writing the project into the current
+directory:
 
 ```sh
 docker run --rm -v "$PWD:/out" -w /out debian:stable-slim sh -c '
