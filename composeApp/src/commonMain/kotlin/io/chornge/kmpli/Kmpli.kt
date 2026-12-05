@@ -27,6 +27,7 @@ class Kmpli(
             Command.Version -> io.printLine("kmpli $KMPLI_VERSION")
             Command.Prefetch -> prefetch()
             Command.Update -> checkForUpdate()
+            is Command.Completions -> io.printLine(completionScript(command.shell))
             is Command.Generate -> generate(command.request)
         }
     }
@@ -234,6 +235,7 @@ private val HELP = """
       --offline            Use only the template cache, never the network (--template only)
       --prefetch           Download every pinned template into the cache, then exit
       --update             Check for a newer release and say how to install it
+      --completions SHELL  Print shell completions for bash, zsh or fish, then exit
       --help, -h           Show this help
       --version, -v        Show the installed version
 
