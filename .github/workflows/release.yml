@@ -387,6 +387,9 @@ jobs:
             def install
               binary_name = stable.url.split("/").last
               bin.install binary_name => "kmpli"
+              generate_completions_from_executable(
+                bin/"kmpli", "--completions", shells: [:bash, :zsh, :fish]
+              )
             end
 
             test do
