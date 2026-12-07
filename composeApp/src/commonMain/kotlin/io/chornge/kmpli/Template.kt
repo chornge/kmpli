@@ -26,8 +26,8 @@ class Upstream(
 /** Template repository scaffolding that a generated project must not keep. */
 class Scaffolding(val readme: String? = null, val remove: List<String> = emptyList())
 
-// template-cleanup.yml deletes LICENSE and .github on the first push to any repository not
-// named after the template, and every other .github workflow only runs in Kotlin's own repository.
+// In the Gradle app templates, template-cleanup.yml deletes LICENSE and .github on the first push
+// to main in any repository but Kotlin's own. Every other .github workflow runs only in Kotlin's.
 private val APP_TEMPLATE_SCAFFOLDING = listOf(".github", "list.json")
 
 class Template(

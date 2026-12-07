@@ -33,11 +33,13 @@ cannot:
 - **Staying in the terminal.** An interactive wizard is also available.
 
 Cloning a template repository, or downloading its archive with curl, gets you its code as
-upstream left it: `com.jetbrains.kmpapp` everywhere, an iOS bundle ID and Compose resource package
-named after the template, and a `template-cleanup.yml` workflow that deletes your `LICENSE` and
-`.github` directory on your first push. kmpli renames all of that to your project, removes the
-template repository's own scaffolding, keeps links to upstream intact, and can commit the result
-with `--git`. See [What kmpli changes in a template](#what-kmpli-changes-in-a-template).
+upstream left it. The app templates use `com.jetbrains.kmpapp` everywhere and a Compose resource
+package named after the template. The Gradle ones also have an iOS bundle ID named after the
+template, and a `template-cleanup.yml` workflow that deletes `LICENSE` and `.github` on your first
+push to `main`. The library template uses `io.github.kotlin.fibonacci`. kmpli renames all of that
+to your project, removes the template repository's own scaffolding, keeps links to upstream
+intact, and can commit the result with `--git`. See
+[What kmpli changes in a template](#what-kmpli-changes-in-a-template).
 
 ## Quick Start
 
@@ -464,10 +466,10 @@ Templates are written for their own repositories, so kmpli renames them to your 
 
 Links back to the upstream repositories are left alone, because the apps fetch their sample data
 from them. kmpli also removes what belongs to the template repository rather than your project:
-`.github` in the app templates (its `template-cleanup.yml` deletes `LICENSE` and `.github` on the
-first push to any repository with a different name, and its other workflows only run in Kotlin's
-own repository), `list.json`, and the template's own README, replaced by the short one the template
-provides for this purpose. The license file is kept.
+`.github` in the app templates (in the Gradle ones, `template-cleanup.yml` deletes `LICENSE` and
+`.github` on the first push to `main` in any repository but Kotlin's own, and the other workflows
+run only in Kotlin's), `list.json`, and the template's own README, replaced by the short one the
+template provides for this purpose. The license file is kept.
 
 Projects from `--platforms` are left as kmp.jetbrains.com generated them, except for the iOS
 bundle ID, which the generator copies straight from the package ID, underscores included.
