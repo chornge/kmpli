@@ -33,11 +33,13 @@ cannot:
 - **Staying in the terminal.** An interactive wizard is also available.
 
 Cloning a template repository, or downloading its archive with curl, gets you its code as
-upstream left it: `com.jetbrains.kmpapp` everywhere, an iOS bundle ID and Compose resource package
-named after the template, and a `template-cleanup.yml` workflow that deletes your `LICENSE` and
-`.github` directory on your first push. kmpli renames all of that to your project, removes the
-template repository's own scaffolding, keeps links to upstream intact, and can commit the result
-with `--git`. See [What kmpli changes in a template](#what-kmpli-changes-in-a-template).
+upstream left it. The app templates use `com.jetbrains.kmpapp` everywhere and a Compose resource
+package named after the template. The Gradle ones also have an iOS bundle ID named after the
+template, and a `template-cleanup.yml` workflow that deletes `LICENSE` and `.github` on your first
+push to `main`. The library template uses `io.github.kotlin.fibonacci`. kmpli renames all of that
+to your project, removes the template repository's own scaffolding, keeps links to upstream
+intact, and can commit the result with `--git`. See
+[What kmpli changes in a template](#what-kmpli-changes-in-a-template).
 
 ## Quick Start
 
