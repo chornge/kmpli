@@ -41,6 +41,11 @@ to your project, removes the template repository's own scaffolding, keeps links 
 intact, and can commit the result with `--git`. See
 [What kmpli changes in a template](#what-kmpli-changes-in-a-template).
 
+The article
+[Beyond "Clone and Rename": A Terminal Alternative to the KMP Wizard](https://blog.watermelonkode.com/beyond-clone-and-rename-a-terminal-alternative-to-the-kmp-wizard-f85f14c1ffbf)
+explains why kmpli is written in Kotlin/Native and the problems that took the most work to get
+right.
+
 ## Quick Start
 
 Install it:
