@@ -464,10 +464,10 @@ Templates are written for their own repositories, so kmpli renames them to your 
 
 Links back to the upstream repositories are left alone, because the apps fetch their sample data
 from them. kmpli also removes what belongs to the template repository rather than your project:
-`.github` in the app templates (its `template-cleanup.yml` deletes `LICENSE` and `.github` on the
-first push to any repository with a different name, and its other workflows only run in Kotlin's
-own repository), `list.json`, and the template's own README, replaced by the short one the template
-provides for this purpose. The license file is kept.
+`.github` in the app templates (in the Gradle ones, `template-cleanup.yml` deletes `LICENSE` and
+`.github` on the first push to `main` in any repository but Kotlin's own, and the other workflows
+run only in Kotlin's), `list.json`, and the template's own README, replaced by the short one the
+template provides for this purpose. The license file is kept.
 
 Projects from `--platforms` are left as kmp.jetbrains.com generated them, except for the iOS
 bundle ID, which the generator copies straight from the package ID, underscores included.
