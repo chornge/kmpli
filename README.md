@@ -495,6 +495,25 @@ If a template was never cached, `--offline` fails and says so. Set `KMPLI_CACHE_
 cache somewhere else, such as a CI cache directory. `--platforms` cannot work offline, because
 kmp.jetbrains.com generates those projects on request.
 
+### What kmpli sends
+
+kmpli has no telemetry, analytics or crash reporting. It makes these requests and no others:
+
+- `--platforms` asks kmp.jetbrains.com to generate the project, at
+  `https://kmp.jetbrains.com/generateKmtProject?name=…&id=…&spec=…`. The query string holds the
+  project name, the package ID, and the chosen platforms, UI frameworks, build system and tests
+  option.
+- `--template` and `--prefetch` download a pinned template from
+  `https://codeload.github.com/<repository>/zip/<commit>`. The URL names only the template, and
+  kmpli renames it to your project locally, so the project name and package ID never leave your
+  machine. A cached template is not downloaded again, and `--offline` makes no request at all.
+- `--update` reads `https://api.github.com/repos/chornge/kmpli/releases/latest`.
+
+Every request carries the User-Agent `kmpli/<version>`, and kmpli neither stores nor sends
+cookies. The servers see the IP address each request comes from, as any web server does. Except
+for `--update`, kmpli prints each URL before it requests it. `--git` creates the repository and its
+first commit locally and never pushes.
+
 ## Troubleshooting
 
 ### SSL/TLS Certificate Errors
