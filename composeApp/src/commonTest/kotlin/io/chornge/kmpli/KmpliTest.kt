@@ -137,6 +137,38 @@ class KmpliTest {
         assertTrue(text.contains("1 generation failed") && text.contains("2 invalid command line"), text)
     }
 
+    // --- shell completions --------------------------------------------------------------
+
+    @Test
+    fun completions_nameEveryOptionAndTemplate() {
+        for (shell in Shell.entries) {
+            assertEquals(Kmpli.EXIT_OK, run("--completions=${shell.id}"))
+            val text = io.printed.joinToString("\n")
+            for (option in OPTIONS) {
+                assertTrue(text.contains(option.name), "${shell.id} completion omits ${option.name}")
+            }
+            for (template in Template.all) {
+                assertTrue(text.contains(template.id), "${shell.id} completion omits ${template.id}")
+            }
+            assertTrue(io.errors.isEmpty())
+            setup()
+        }
+    }
+
+    @Test
+    fun completions_acceptTheShellAsASeparateValue() {
+        assertEquals(Kmpli.EXIT_OK, run("--completions", "bash"))
+        assertTrue(io.printed.single().contains("complete -F _kmpli kmpli"))
+    }
+
+    @Test
+    fun completions_refuseAnUnknownShell() =
+        assertUsageError("--completions=powershell", expected = "Unknown shell: 'powershell'")
+
+    @Test
+    fun completions_cannotBeCombinedWithAnotherOption() =
+        assertUsageError("--completions=fish", "--offline", expected = "--completions cannot be combined with --offline")
+
     // --- strict argument contract -------------------------------------------------------
 
     @Test
