@@ -115,12 +115,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ matrix.target }}-konan-
 
-      - name: Mac Dependencies
-        if: startsWith(matrix.os, 'macos')
-        run: |
-          brew list openssl &>/dev/null || brew install openssl
-          brew list curl &>/dev/null || brew install curl
-
       - name: Linux Dependencies
         if: startsWith(matrix.os, 'ubuntu')
         run: |
