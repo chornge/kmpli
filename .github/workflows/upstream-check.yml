@@ -177,10 +177,22 @@ jobs:
           name: kmpli
           path: bin
 
+      # Maven Central rate limits by IP address, and a hosted runner shares its address with other
+      # builds, so a download can get HTTP 429 for a few minutes. What an attempt downloaded stays
+      # in the Gradle and Kotlin caches, so a retry fetches only what is still missing.
       - name: Generate, check and build
         run: |
           chmod +x bin/kmpli.kexe
-          scripts/build-generated.sh bin/kmpli.kexe "${{ matrix.kind }}" jvm android
+          for pause in 300 600 0; do
+            if scripts/build-generated.sh bin/kmpli.kexe "${{ matrix.kind }}" jvm android; then
+              exit 0
+            fi
+            if [ "$pause" -gt 0 ]; then
+              echo "::warning::Build failed. Retrying in $pause seconds in case Maven Central was rate limiting."
+              sleep "$pause"
+            fi
+          done
+          exit 1
 
   build-macos:
     name: Build kmpli for macOS
