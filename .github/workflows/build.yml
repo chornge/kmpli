@@ -115,10 +115,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libcurl4-openssl-dev libssl-dev zlib1g-dev
 
-      - name: Mac Dependencies
-        if: runner.os == 'macOS'
-        run: brew install openssl curl
-
       - name: Windows Dependencies
         if: runner.os == 'Windows'
         shell: pwsh
@@ -201,10 +197,6 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.target }}-konan-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
           restore-keys: |
             ${{ runner.os }}-${{ matrix.target }}-konan-
-
-      - name: Mac Dependencies
-        if: startsWith(matrix.os, 'macos')
-        run: brew install openssl curl
 
       - name: Linux Dependencies
         if: startsWith(matrix.os, 'ubuntu')

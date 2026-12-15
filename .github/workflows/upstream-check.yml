@@ -218,9 +218,7 @@ jobs:
             ${{ runner.os }}-MacosArm64-konan-
 
       - name: Build
-        run: |
-          brew install openssl curl
-          ./gradlew linkReleaseExecutableMacosArm64
+        run: ./gradlew linkReleaseExecutableMacosArm64
 
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
