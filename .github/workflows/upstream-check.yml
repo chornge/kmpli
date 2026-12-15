@@ -177,10 +177,22 @@ jobs:
           name: kmpli
           path: bin
 
+      # Maven Central rate limits by IP address, and a hosted runner shares its address with other
+      # builds, so it can refuse every download with HTTP 429 for many minutes. A refused build says
+      # nothing about the template, so it warns instead of failing the run and filing an issue.
       - name: Generate, check and build
         run: |
           chmod +x bin/kmpli.kexe
-          scripts/build-generated.sh bin/kmpli.kexe "${{ matrix.kind }}" jvm android
+          if scripts/build-generated.sh bin/kmpli.kexe "${{ matrix.kind }}" jvm android; then
+            exit 0
+          fi
+          status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+            https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.0/kotlin-stdlib-2.0.0.pom.sha1) || true
+          if [ "$status" = 429 ]; then
+            echo "::warning::Maven Central refused this runner with HTTP 429, so ${{ matrix.kind }} went unchecked."
+            exit 0
+          fi
+          exit 1
 
   build-macos:
     name: Build kmpli for macOS
