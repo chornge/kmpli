@@ -1,10 +1,22 @@
 package io.chornge.kmpli
 
+enum class Shell(val id: String) {
+    BASH("bash"),
+    ZSH("zsh"),
+    FISH("fish");
+
+    companion object {
+        fun fromId(id: String): Shell? = entries.find { it.id == id }
+        fun available(): String = entries.joinToString(", ") { it.id }
+    }
+}
+
 sealed interface Command {
     data object Help : Command
     data object Version : Command
     data object Prefetch : Command
     data object Update : Command
+    data class Completions(val shell: Shell) : Command
     data class Generate(val request: ProjectRequest) : Command
 }
 
@@ -23,6 +35,7 @@ internal val OPTIONS = listOf(
     Option("--git", takesValue = false),
     Option("--prefetch", takesValue = false),
     Option("--update", takesValue = false),
+    Option("--completions", takesValue = true),
     Option("--help", takesValue = false, alias = "-h"),
     Option("--version", takesValue = false, alias = "-v")
 )
@@ -40,13 +53,24 @@ fun parseCommandLine(args: Array<String>): Command {
         "--help" in options -> Command.Help
         "--prefetch" in options -> standalone(options, "--prefetch", Command.Prefetch)
         "--update" in options -> standalone(options, "--update", Command.Update)
+        "--completions" in options -> {
+            checkStandalone(options, "--completions")
+            val value = options["--completions"] ?: invalidInput("--completions needs a shell")
+            val shell = Shell.fromId(value)
+                ?: invalidInput("Unknown shell: '$value'. Available: ${Shell.available()}")
+            Command.Completions(shell)
+        }
         else -> Command.Generate(toRequest(options))
     }
 }
 
 private fun standalone(options: Map<String, String?>, flag: String, command: Command): Command {
-    (options.keys - flag).firstOrNull()?.let { invalidInput("$flag cannot be combined with $it") }
+    checkStandalone(options, flag)
     return command
+}
+
+private fun checkStandalone(options: Map<String, String?>, flag: String) {
+    (options.keys - flag).firstOrNull()?.let { invalidInput("$flag cannot be combined with $it") }
 }
 
 internal fun parseOptions(args: Array<String>): Map<String, String?> {
