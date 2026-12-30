@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   aarch64. The README explains why kmpli cannot work around it, and CI no longer runs the Alpine
   smoke tests, which passed only because they made one download each. The arm64 Debian container
   now generates from `--template` as well, which only the Alpine container did before
+- The README lists every request kmpli and its launcher make, and what each one carries
+- The README says which templates use `com.jetbrains.kmpapp` and which use
+  `io.github.kotlin.fibonacci`, and that `template-cleanup.yml` exists only in the Gradle app
+  templates and runs on the first push to `main` in any repository but Kotlin's own
+- The README's uninstall steps name where each install method puts kmpli, including a
+  `KMPLI_INSTALL_DIR`, the Windows launcher and the Docker image
+- The daily Upstream Check reports a generated JVM or Android build that Maven Central refused
+  with HTTP 429 as a warning that the project went unchecked, instead of failing the run and
+  filing an issue
+- The macOS CI jobs no longer install Homebrew's openssl and curl, which kmpli never linked:
+  ktor bundles libcurl, and the macOS binary links only system libraries
 
 ## [1.9.0] - 2026-12-03
 

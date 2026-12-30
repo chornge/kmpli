@@ -98,7 +98,7 @@ help: ## Show this help message
 platform-check:
 ifeq ($(KN_TARGET),)
 	@echo "Error: unsupported host: $(UNAME_S) $(UNAME_M)" >&2; \
-	 echo "       Supported: macOS and Linux on arm64/x86_64, Windows on x86_64." >&2; \
+	 echo "       Supported: macOS on arm64/x86_64, Linux on x86_64, Windows on x86_64." >&2; \
 	 exit 1
 endif
 ifdef WINDOWS

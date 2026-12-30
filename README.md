@@ -106,8 +106,9 @@ OpenSSL or unzip has to be installed to run it. What it does need:
 - **A certificate store on Linux.** `ca-certificates` provides it. Without one, every download
   fails verification, because the bundled TLS library has no trust store of its own. macOS and
   Windows read theirs from the OS and need nothing.
-- **`curl`, for the installer and launcher only.** The launcher downloads the binary with it.
-  macOS and Windows 10+ ship curl already.
+- **`curl`, for the macOS and Linux launcher only.** The launcher downloads the binary with it,
+  and `install.sh` uses curl or wget. macOS ships curl. On Windows the installer and launcher use
+  PowerShell and need nothing.
 - **`git`, for `--git` only**, with `user.name` and `user.email` set, since it commits.
 
 macOS and Windows need nothing installed. On Debian or Ubuntu:
@@ -139,7 +140,8 @@ scoop install kmpli
 ### Docker
 
 Nothing to install. The image is published for `linux/amd64` and `linux/arm64`, which covers
-Docker on macOS and Windows hosts too, since those run Linux containers:
+Docker on macOS and Windows hosts too, since those run Linux containers. The commands below are
+for a POSIX shell; on Windows, run them from WSL or Git Bash:
 
 ```bash
 docker run --rm -v "$PWD:/out" --user "$(id -u):$(id -g)" \
@@ -245,9 +247,12 @@ From a clone of this repository:
 make uninstall
 ```
 
-That removes kmpli however it was installed: the Homebrew formula or Scoop package if either is
-present, the binary in the install directory, and the launcher and cached binaries under `~/.kmpli`.
-On Windows it also removes the `%USERPROFILE%\.kmpli` entry that `install.ps1` added to your PATH.
+That removes the Homebrew formula or Scoop package if either is present, the launcher in
+`/usr/local/bin`, and everything under `~/.kmpli`: cached binaries and templates, and on Windows
+the launcher itself. On Windows it also removes the `%USERPROFILE%\.kmpli` entry that
+`install.ps1` added to your PATH. If you installed somewhere else with `KMPLI_INSTALL_DIR`, pass
+the same directory: `make uninstall INSTALL_DIR=~/.local/bin`. If the installer needed `sudo`,
+removing the launcher does too. The Docker image is not removed.
 
 Or remove it by hand, using whichever applies:
 
@@ -255,15 +260,19 @@ Or remove it by hand, using whichever applies:
 | --- | --- |
 | Homebrew | `brew uninstall kmpli` |
 | Scoop | `scoop uninstall kmpli` |
-| Install script (macOS/Linux) | `rm -f /usr/local/bin/kmpli` |
-| Any (launcher and cached binaries) | `rm -rf ~/.kmpli` |
+| Install script (macOS/Linux) | `rm -f /usr/local/bin/kmpli` (or your `KMPLI_INSTALL_DIR`), with `sudo` if the installer used it |
+| Install script (Windows) | `Remove-Item -Recurse -Force "$env:USERPROFILE\.kmpli"`, then remove that folder from your user PATH |
+| Docker | `docker rmi ghcr.io/chornge/kmpli` |
+| Any (cached binaries and templates) | `rm -rf ~/.kmpli` |
 
 ## Building from Source (Optional)
 
 If you prefer to build from source or need to contribute:
 
 **Requirements:** JDK-17+, Git, and the platform-specific dependencies below. Gradle itself comes
-from the wrapper checked into this repository, so there is no need to install it.
+from the wrapper checked into this repository, so there is no need to install it. Building needs
+macOS, Linux x86_64 or Windows x86_64: Kotlin/Native has no Linux arm64 host compiler, so on
+Linux arm64 use a release binary.
 
 - **macOS**: nothing beyond the above. TLS resolves against `Security.framework` from the SDK.
 - **Linux**: `sudo apt-get install -y zlib1g-dev`, which supplies the `libz.so` symlink the link
@@ -300,8 +309,10 @@ with `make install`. The launcher never runs a local build: it only runs release
 match their published checksums.
 
 The animation at the top of this README replays a session that `docs/demo/record.py` records from
-the release binary, drawn by `docs/demo/demo.html`. Run `python3 docs/demo/record.py`, then
-`node docs/demo/render.mjs`, which needs Node 22, Chrome and ffmpeg.
+a macOS release build, drawn by `docs/demo/demo.html`. On a Mac, run `make release`, then
+`python3 docs/demo/record.py` (or pass it another binary's path), then `node docs/demo/render.mjs`,
+which needs Node 22 or newer, Google Chrome and ffmpeg. Set `CHROME` if Chrome is not in
+`/Applications`.
 
 ## Usage
 
@@ -472,9 +483,10 @@ Templates are written for their own repositories, so kmpli renames them to your 
 Links back to the upstream repositories are left alone, because the apps fetch their sample data
 from them. kmpli also removes what belongs to the template repository rather than your project:
 `.github` in the app templates (in the Gradle ones, `template-cleanup.yml` deletes `LICENSE` and
-`.github` on the first push to `main` in any repository but Kotlin's own, and the other workflows
-run only in Kotlin's), `list.json`, and the template's own README, replaced by the short one the
-template provides for this purpose. The license file is kept.
+`.github` on the first push to `main` in any repository but Kotlin's own, and the other
+workflows run only in Kotlin's), `list.json`, and in `shared-ui` and `native-ui` the template's
+own README, replaced by the short one the template provides for this purpose. The other
+templates keep their upstream README. The license file is kept.
 
 Projects from `--platforms` are left as kmp.jetbrains.com generated them, except for the iOS
 bundle ID, which the generator copies straight from the package ID, underscores included.
@@ -513,11 +525,16 @@ kmpli has no telemetry, analytics or crash reporting. It makes these requests an
   kmpli renames it to your project locally, so the project name and package ID never leave your
   machine. A cached template is not downloaded again, and `--offline` makes no request at all.
 - `--update` reads `https://api.github.com/repos/chornge/kmpli/releases/latest`.
+- The launcher that the install scripts put on your PATH reads the same URL on its first run, on
+  `kmpli --update`, and at most once a day when stderr is a terminal. It downloads the binary and
+  `SHA256SUMS` from `https://github.com/chornge/kmpli/releases/download/<tag>/`. Homebrew, Scoop
+  and Docker installs have no launcher.
 
-Every request carries the User-Agent `kmpli/<version>`, and kmpli neither stores nor sends
-cookies. The servers see the IP address each request comes from, as any web server does. Except
-for `--update`, kmpli prints each URL before it requests it. `--git` creates the repository and its
-first commit locally and never pushes.
+Every request the kmpli binary makes carries the User-Agent `kmpli/<version>`, and kmpli neither
+stores nor sends cookies. The servers see the IP address each request comes from, as any web
+server does. Except for `--update`, kmpli prints each URL before it requests it; the launcher
+prints none of its own. `--git` creates the repository and its first commit locally and never
+pushes.
 
 ## Troubleshooting
 
@@ -664,9 +681,6 @@ Two other details are easy to get wrong. The launcher is fetched directly rather
 through `install.sh`, because that script may need `sudo`, which slim images do not ship. And
 `set -e` is what makes a failure visible at all: without it the trailing `chown` succeeds
 regardless, so the container exits 0 having generated nothing.
-
-On aarch64, add `libssh-4` to the install list if you are running v1.6.1 or earlier, for the
-reason given in the `libssh.so.4` section above.
 
 ### Other Issues
 
